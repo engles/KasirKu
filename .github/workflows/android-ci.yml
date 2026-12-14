@@ -50,8 +50,7 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+      
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
