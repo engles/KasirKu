@@ -55,21 +55,6 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-@Suppress("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName
-    )
-    if (resId == 0) return null
-    return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    }
-}
-
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -85,7 +70,9 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
         onUnauthenticated()
         return
     }
@@ -127,7 +114,9 @@ fun onGoogleSignInClicked(
         onAuthError("Activity tidak tersedia untuk Google Sign-In")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
         onAuthError("Konfigurasi default_web_client_id belum ditemukan")
         return
     }
