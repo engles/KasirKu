@@ -1,0 +1,559 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.*
+import com.example.data.repository.PosRepository
+import com.example.util.formatQueueCode
+import com.example.util.generateInvoiceNumber
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+data class CartItem(
+    val product: Product,
+    val quantity: Long = 1L
+)
+
+data class PosRegisterUiState(
+    val cart: List<CartItem> = emptyList(),
+    val selectedCategory: String = "Semua",
+    val searchQuery: String = "",
+    val selectedCustomer: Customer? = null,
+    val selectedPriceTier: PriceTier? = null,
+    val selectedDiscount: DiscountPackage? = null,
+    val selectedCashbox: Cashbox? = null,
+    val activeOperator: Operator? = null,
+    val lastReceipt: ProductTransaction? = null,
+    val isSubmitting: Boolean = false,
+    val isUnlocked: Boolean = false,
+    val statusMessage: String? = null
+)
+
+class PosViewModel(
+    private val repository: PosRepository,
+    private val currentUserId: String
+) : ViewModel() {
+
+    private val _registerState = MutableStateFlow(PosRegisterUiState())
+    val registerState: StateFlow<PosRegisterUiState> = _registerState.asStateFlow()
+
+    val storeProfileState: StateFlow<UiState<StoreProfile>> =
+        repository.observeStoreProfile(currentUserId).toUiState("Profil Toko")
+
+    val categoriesState: StateFlow<UiState<List<Category>>> =
+        repository.observeCategories(currentUserId).toUiState("Kategori")
+
+    val productsState: StateFlow<UiState<List<Product>>> =
+        repository.observeProducts(currentUserId).toUiState("Produk")
+
+    val discountPackagesState: StateFlow<UiState<List<DiscountPackage>>> =
+        repository.observeDiscountPackages(currentUserId).toUiState("Paket Diskon")
+
+    val priceTiersState: StateFlow<UiState<List<PriceTier>>> =
+        repository.observePriceTiers(currentUserId).toUiState("Level Harga")
+
+    val customersState: StateFlow<UiState<List<Customer>>> =
+        repository.observeCustomers(currentUserId).toUiState("Customer")
+
+    val suppliersState: StateFlow<UiState<List<Supplier>>> =
+        repository.observeSuppliers(currentUserId).toUiState("Supplier")
+
+    val operatorsState: StateFlow<UiState<List<Operator>>> =
+        repository.observeOperators(currentUserId).toUiState("Operator")
+
+    val cashboxesState: StateFlow<UiState<List<Cashbox>>> =
+        repository.observeCashboxes(currentUserId).toUiState("Cashbox")
+
+    val cashFlowsState: StateFlow<UiState<List<CashFlow>>> =
+        repository.observeCashFlows(currentUserId).toUiState("Arus Uang")
+
+    val productTransactionsState: StateFlow<UiState<List<ProductTransaction>>> =
+        repository.observeProductTransactions(currentUserId).toUiState("Transaksi Produk")
+
+    val financialTransactionsState: StateFlow<UiState<List<FinancialTransaction>>> =
+        repository.observeFinancialTransactions(currentUserId).toUiState("Transaksi Keuangan")
+
+    val debtsState: StateFlow<UiState<List<DebtRecord>>> =
+        repository.observeDebts(currentUserId).toUiState("Hutang Piutang")
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitialWorkspace()
+        }
+    }
+
+    private fun <T> Flow<T>.toUiState(label: String): StateFlow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w("PosViewModel", "Error observing $label", rootError)
+                emit(UiState.Error(rootError.message ?: "Gagal memuat $label"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+
+    fun clearMessage() {
+        _registerState.update { it.copy(statusMessage = null) }
+    }
+
+    fun showMessage(msg: String) {
+        _registerState.update { it.copy(statusMessage = msg) }
+    }
+
+    fun dismissReceipt() {
+        _registerState.update { it.copy(lastReceipt = null) }
+    }
+
+    fun showReceipt(tx: ProductTransaction) {
+        _registerState.update { it.copy(lastReceipt = tx) }
+    }
+
+    fun setUnlocked(unlocked: Boolean) {
+        _registerState.update { it.copy(isUnlocked = unlocked) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _registerState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setSelectedCategory(category: String) {
+        _registerState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun selectCustomer(customer: Customer?) {
+        val tiers = (priceTiersState.value as? UiState.Success)?.data.orEmpty()
+        val matchedTier = if (customer != null && customer.priceTierId.isNotBlank()) {
+            tiers.firstOrNull { it.id == customer.priceTierId }
+        } else {
+            _registerState.value.selectedPriceTier
+        }
+        _registerState.update {
+            it.copy(selectedCustomer = customer, selectedPriceTier = matchedTier)
+        }
+    }
+
+    fun selectPriceTier(tier: PriceTier?) {
+        _registerState.update { it.copy(selectedPriceTier = tier) }
+    }
+
+    fun selectDiscountPackage(pkg: DiscountPackage?) {
+        _registerState.update { it.copy(selectedDiscount = pkg) }
+    }
+
+    fun selectCashbox(cashbox: Cashbox?) {
+        _registerState.update { it.copy(selectedCashbox = cashbox) }
+    }
+
+    fun selectOperator(operator: Operator?) {
+        _registerState.update { it.copy(activeOperator = operator) }
+    }
+
+    fun addProductToCart(product: Product) {
+        if (!product.active) {
+            showMessage("Produk ${product.name} sedang nonaktif")
+            return
+        }
+        _registerState.update { state ->
+            val existing = state.cart.firstOrNull { it.product.id == product.id }
+            val nextCart = if (existing != null) {
+                state.cart.map {
+                    if (it.product.id == product.id) it.copy(quantity = it.quantity + 1) else it
+                }
+            } else {
+                state.cart + CartItem(product = product, quantity = 1L)
+            }
+            state.copy(cart = nextCart)
+        }
+    }
+
+    fun addProductByBarcode(barcodeOrSku: String): Boolean {
+        val code = barcodeOrSku.trim()
+        if (code.isBlank()) return false
+        val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val match = products.firstOrNull {
+            it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
+        }
+        return if (match != null) {
+            addProductToCart(match)
+            showMessage("Ditambahkan: ${match.name}")
+            true
+        } else {
+            showMessage("Barcode '$code' tidak ditemukan di Data Produk")
+            false
+        }
+    }
+
+    fun updateCartQuantity(productId: String, newQty: Long) {
+        _registerState.update { state ->
+            val nextCart = if (newQty <= 0L) {
+                state.cart.filterNot { it.product.id == productId }
+            } else {
+                state.cart.map {
+                    if (it.product.id == productId) it.copy(quantity = newQty) else it
+                }
+            }
+            state.copy(cart = nextCart)
+        }
+    }
+
+    fun clearCart() {
+        _registerState.update {
+            it.copy(cart = emptyList(), selectedDiscount = null, selectedCustomer = null)
+        }
+    }
+
+    fun unitPriceWithTier(basePrice: Double, tier: PriceTier?): Double {
+        if (tier == null) return basePrice
+        return (basePrice * (1.0 + tier.adjustmentPercent / 100.0)).coerceAtLeast(0.0)
+    }
+
+    fun calculateCartTotals(
+        state: PosRegisterUiState,
+        store: StoreProfile
+    ): CartTotals {
+        val subtotal = state.cart.sumOf {
+            unitPriceWithTier(it.product.sellPrice, state.selectedPriceTier) * it.quantity
+        }
+        val pkg = state.selectedDiscount
+        val discountAmount = if (pkg != null && pkg.active && subtotal >= pkg.minPurchase) {
+            if (pkg.discountType == "PERCENT") {
+                (subtotal * (pkg.discountValue / 100.0)).coerceAtMost(subtotal)
+            } else {
+                pkg.discountValue.coerceAtMost(subtotal)
+            }
+        } else {
+            0.0
+        }
+        val afterDiscount = (subtotal - discountAmount).coerceAtLeast(0.0)
+        val taxAmount = if (store.taxPercent > 0.0) afterDiscount * (store.taxPercent / 100.0) else 0.0
+        val grandTotal = afterDiscount + taxAmount
+        return CartTotals(
+            subtotal = subtotal,
+            discountAmount = discountAmount,
+            taxAmount = taxAmount,
+            grandTotal = grandTotal
+        )
+    }
+
+    fun checkoutSale(
+        paymentMethod: String,
+        paidAmount: Double,
+        notes: String,
+        dueDateText: String
+    ) {
+        val state = _registerState.value
+        if (state.cart.isEmpty()) {
+            showMessage("Keranjang masih kosong")
+            return
+        }
+        val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
+        val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val cashboxes = (cashboxesState.value as? UiState.Success)?.data.orEmpty()
+        val operators = (operatorsState.value as? UiState.Success)?.data.orEmpty()
+
+        val activeCashbox = state.selectedCashbox
+            ?: cashboxes.firstOrNull { it.defaultBox }
+            ?: cashboxes.firstOrNull()
+
+        val activeOp = state.activeOperator
+            ?: operators.firstOrNull { it.active }
+
+        val totals = calculateCartTotals(state, store)
+        val queueStr = if (store.queueEnabled) {
+            formatQueueCode(store.queuePrefix, store.nextQueueNumber)
+        } else ""
+
+        val lineItems = state.cart.map { item ->
+            val uPrice = unitPriceWithTier(item.product.sellPrice, state.selectedPriceTier)
+            TransactionLineItem(
+                productId = item.product.id,
+                productName = item.product.name,
+                barcode = item.product.barcode,
+                unitPrice = uPrice,
+                costPrice = item.product.buyPrice,
+                quantity = item.quantity,
+                subtotal = uPrice * item.quantity
+            )
+        }
+
+        val effectivePaid = if (paymentMethod == "TEMPO") paidAmount.coerceAtMost(totals.grandTotal) else paidAmount
+        val change = if (paymentMethod == "TUNAI") (effectivePaid - totals.grandTotal).coerceAtLeast(0.0) else 0.0
+
+        val tx = ProductTransaction(
+            invoiceNumber = generateInvoiceNumber("PENJUALAN"),
+            txType = "PENJUALAN",
+            queueNumber = queueStr,
+            contactId = state.selectedCustomer?.id ?: "",
+            contactName = state.selectedCustomer?.name ?: "Umum",
+            contactPhone = state.selectedCustomer?.phone ?: "",
+            operatorName = activeOp?.name ?: "Owner",
+            cashboxId = activeCashbox?.id ?: "",
+            cashboxName = activeCashbox?.name ?: "",
+            priceTierName = state.selectedPriceTier?.name ?: "Reguler",
+            discountName = state.selectedDiscount?.name ?: "",
+            paymentMethod = paymentMethod,
+            subtotal = totals.subtotal,
+            discountAmount = totals.discountAmount,
+            taxAmount = totals.taxAmount,
+            totalAmount = totals.grandTotal,
+            paidAmount = effectivePaid,
+            changeAmount = change,
+            notes = notes,
+            items = lineItems,
+            epochMillis = System.currentTimeMillis()
+        )
+
+        viewModelScope.launch {
+            _registerState.update { it.copy(isSubmitting = true) }
+            val result = repository.executeProductTransaction(
+                tx = tx,
+                currentProducts = products,
+                currentCashbox = activeCashbox,
+                storeProfile = store,
+                dueDateText = dueDateText
+            )
+            result.fold(
+                onSuccess = { saved ->
+                    _registerState.update {
+                        it.copy(
+                            cart = emptyList(),
+                            selectedDiscount = null,
+                            isSubmitting = false,
+                            lastReceipt = saved,
+                            statusMessage = "Penjualan ${saved.invoiceNumber} berhasil!"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _registerState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            statusMessage = "Gagal memproses penjualan: ${err.localizedMessage}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun submitSupplyOrReturnTransaction(
+        txType: String,
+        contactId: String,
+        contactName: String,
+        contactPhone: String,
+        paymentMethod: String,
+        paidAmount: Double,
+        notes: String,
+        dueDateText: String,
+        items: List<TransactionLineItem>,
+        cashbox: Cashbox?
+    ) {
+        if (items.isEmpty()) {
+            showMessage("Pilih minimal satu produk")
+            return
+        }
+        val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
+        val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val operators = (operatorsState.value as? UiState.Success)?.data.orEmpty()
+        val activeOp = _registerState.value.activeOperator ?: operators.firstOrNull { it.active }
+        val total = items.sumOf { it.subtotal }
+
+        val tx = ProductTransaction(
+            invoiceNumber = generateInvoiceNumber(txType),
+            txType = txType,
+            contactId = contactId,
+            contactName = contactName.ifBlank { "Umum" },
+            contactPhone = contactPhone,
+            operatorName = activeOp?.name ?: "Owner",
+            cashboxId = cashbox?.id ?: "",
+            cashboxName = cashbox?.name ?: "",
+            paymentMethod = paymentMethod,
+            subtotal = total,
+            totalAmount = total,
+            paidAmount = if (paymentMethod == "TEMPO") paidAmount else total,
+            notes = notes,
+            items = items,
+            epochMillis = System.currentTimeMillis()
+        )
+        launchMutation("Transaksi berhasil dicatat") {
+            repository.executeProductTransaction(tx, products, cashbox, store, dueDateText).map { Unit }
+        }
+    }
+
+    // Master data & financial actions
+    fun saveStoreProfile(profile: StoreProfile) = launchMutation("Pengaturan toko tersimpan") {
+        repository.saveStoreProfile(profile)
+    }
+
+    fun resetQueueNumber() = launchMutation("Nomor antrian direset ke 001") {
+        repository.resetQueueNumber()
+    }
+
+    fun saveCategory(category: Category) = launchMutation("Kategori tersimpan") {
+        repository.saveCategory(category)
+    }
+
+    fun deleteCategory(id: String) = launchMutation("Kategori dihapus") {
+        repository.deleteCategory(id)
+    }
+
+    fun saveProduct(product: Product) = launchMutation("Produk tersimpan") {
+        repository.saveProduct(product)
+    }
+
+    fun deleteProduct(id: String) = launchMutation("Produk dihapus") {
+        repository.deleteProduct(id)
+    }
+
+    fun adjustStock(product: Product, newStock: Long, reason: String) = launchMutation("Stok diperbarui") {
+        repository.adjustProductStock(product, newStock, reason)
+    }
+
+    fun saveDiscountPackage(pkg: DiscountPackage) = launchMutation("Paket diskon tersimpan") {
+        repository.saveDiscountPackage(pkg)
+    }
+
+    fun deleteDiscountPackage(id: String) = launchMutation("Paket diskon dihapus") {
+        repository.deleteDiscountPackage(id)
+    }
+
+    fun savePriceTier(tier: PriceTier) = launchMutation("Level harga tersimpan") {
+        repository.savePriceTier(tier)
+    }
+
+    fun deletePriceTier(id: String) = launchMutation("Level harga dihapus") {
+        repository.deletePriceTier(id)
+    }
+
+    fun saveCustomer(customer: Customer) = launchMutation("Data customer tersimpan") {
+        repository.saveCustomer(customer)
+    }
+
+    fun deleteCustomer(id: String) = launchMutation("Customer dihapus") {
+        repository.deleteCustomer(id)
+    }
+
+    fun saveSupplier(supplier: Supplier) = launchMutation("Data supplier tersimpan") {
+        repository.saveSupplier(supplier)
+    }
+
+    fun deleteSupplier(id: String) = launchMutation("Supplier dihapus") {
+        repository.deleteSupplier(id)
+    }
+
+    fun saveOperator(operator: Operator) = launchMutation("Data operator tersimpan") {
+        repository.saveOperator(operator)
+    }
+
+    fun deleteOperator(id: String) = launchMutation("Operator dihapus") {
+        repository.deleteOperator(id)
+    }
+
+    fun saveCashbox(cashbox: Cashbox) = launchMutation("Cashbox tersimpan") {
+        repository.saveCashbox(cashbox)
+    }
+
+    fun deleteCashbox(id: String) = launchMutation("Cashbox dihapus") {
+        repository.deleteCashbox(id)
+    }
+
+    fun recordFinancialTx(finTx: FinancialTransaction, cashbox: Cashbox) = launchMutation("Transaksi keuangan tercatat") {
+        repository.recordFinancialTransaction(finTx, cashbox)
+    }
+
+    fun adjustCashboxBalance(cashbox: Cashbox, isAddition: Boolean, amount: Double, note: String) {
+        val opName = _registerState.value.activeOperator?.name ?: "Owner"
+        launchMutation(if (isAddition) "Saldo ditambahkan" else "Saldo dikurangi") {
+            repository.adjustCashboxBalance(cashbox, isAddition, amount, note, opName)
+        }
+    }
+
+    fun transferCashboxBalance(fromBox: Cashbox, toBox: Cashbox, amount: Double, note: String) {
+        val opName = _registerState.value.activeOperator?.name ?: "Owner"
+        launchMutation("Pemindahan saldo berhasil") {
+            repository.transferCashboxBalance(fromBox, toBox, amount, note, opName)
+        }
+    }
+
+    fun createDebt(debt: DebtRecord) = launchMutation("Catatan ${debt.kind.lowercase()} tersimpan") {
+        repository.createDebt(debt)
+    }
+
+    fun payDebtInstallment(debt: DebtRecord, amount: Double, cashbox: Cashbox) {
+        val opName = _registerState.value.activeOperator?.name ?: "Owner"
+        launchMutation("Pembayaran dicatat") {
+            repository.payDebtInstallment(debt, amount, cashbox, opName)
+        }
+    }
+
+    fun deleteDebt(id: String) = launchMutation("Catatan dihapus") {
+        repository.deleteDebt(id)
+    }
+
+    fun resetAllData(keepStoreSettings: Boolean) = launchMutation("Data berhasil direset") {
+        repository.resetAllStoreData(keepStoreSettings)
+    }
+
+    fun importBackupJson(json: String) {
+        viewModelScope.launch {
+            repository.importBackupJson(json).fold(
+                onSuccess = { count -> showMessage("Berhasil memulihkan $count data dari backup") },
+                onFailure = { err -> showMessage("Gagal impor backup: ${err.localizedMessage}") }
+            )
+        }
+    }
+
+    fun buildBackupJsonString(): String {
+        val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
+        val cats = (categoriesState.value as? UiState.Success)?.data.orEmpty()
+        val prods = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val pkgs = (discountPackagesState.value as? UiState.Success)?.data.orEmpty()
+        val tiers = (priceTiersState.value as? UiState.Success)?.data.orEmpty()
+        val custs = (customersState.value as? UiState.Success)?.data.orEmpty()
+        val supps = (suppliersState.value as? UiState.Success)?.data.orEmpty()
+        val ops = (operatorsState.value as? UiState.Success)?.data.orEmpty()
+        val boxes = (cashboxesState.value as? UiState.Success)?.data.orEmpty()
+        val debts = (debtsState.value as? UiState.Success)?.data.orEmpty()
+        return repository.buildBackupJson(store, cats, prods, pkgs, tiers, custs, supps, ops, boxes, debts)
+    }
+
+    private fun launchMutation(successMsg: String, block: suspend () -> Result<Unit>) {
+        viewModelScope.launch {
+            block().fold(
+                onSuccess = { showMessage(successMsg) },
+                onFailure = { err -> showMessage("Gagal: ${err.localizedMessage ?: "Terjadi kesalahan"}") }
+            )
+        }
+    }
+}
+
+data class CartTotals(
+    val subtotal: Double,
+    val discountAmount: Double,
+    val taxAmount: Double,
+    val grandTotal: Double
+)

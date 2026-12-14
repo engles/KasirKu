@@ -1,0 +1,873 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.model.*
+import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ReceiptDialog
+import com.example.ui.theme.MonoNumberStyle
+import com.example.ui.viewmodel.PosViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.util.ReceiptSharePrinterHelper
+import com.example.util.formatQueueCode
+import com.example.util.formatRupiah
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PosRegisterScreen(
+    viewModel: PosViewModel,
+    onNavigateToProducts: () -> Unit,
+    onNavigateToSalesHistory: () -> Unit
+) {
+    val context = LocalContext.current
+    val registerState by viewModel.registerState.collectAsStateWithLifecycle()
+    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val productsState by viewModel.productsState.collectAsStateWithLifecycle()
+    val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+    val customersState by viewModel.customersState.collectAsStateWithLifecycle()
+    val priceTiersState by viewModel.priceTiersState.collectAsStateWithLifecycle()
+    val discountsState by viewModel.discountPackagesState.collectAsStateWithLifecycle()
+    val cashboxesState by viewModel.cashboxesState.collectAsStateWithLifecycle()
+    val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
+
+    val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val products = (productsState as? UiState.Success)?.data.orEmpty()
+    val categories = (categoriesState as? UiState.Success)?.data.orEmpty()
+    val customers = (customersState as? UiState.Success)?.data.orEmpty()
+    val priceTiers = (priceTiersState as? UiState.Success)?.data.orEmpty()
+    val discounts = (discountsState as? UiState.Success)?.data.orEmpty()
+    val cashboxes = (cashboxesState as? UiState.Success)?.data.orEmpty()
+    val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
+
+    var showScanner by remember { mutableStateOf(false) }
+    var showCheckoutSheet by remember { mutableStateOf(false) }
+    var showOperatorPicker by remember { mutableStateOf(false) }
+    var barcodeQuickInput by remember { mutableStateOf("") }
+
+    val storeLogoFile = remember { ReceiptSharePrinterHelper.loadInternalAssetFile(context, "store_logo.jpg") }
+    val totals = viewModel.calculateCartTotals(registerState, store)
+    val totalQty = registerState.cart.sumOf { it.quantity }
+    val activeOp = registerState.activeOperator ?: operators.firstOrNull { it.active }
+
+    val filteredProducts = remember(products, registerState.searchQuery, registerState.selectedCategory) {
+        products.filter { p ->
+            val matchCat = registerState.selectedCategory == "Semua" || p.categoryName == registerState.selectedCategory
+            val q = registerState.searchQuery.trim()
+            val matchQuery = q.isBlank() ||
+                p.name.contains(q, ignoreCase = true) ||
+                p.barcode.contains(q, ignoreCase = true) ||
+                p.sku.contains(q, ignoreCase = true)
+            matchCat && matchQuery
+        }
+    }
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            title = "Scan Barcode Penjualan",
+            onDismiss = { showScanner = false },
+            onBarcodeDetected = { code ->
+                showScanner = false
+                viewModel.addProductByBarcode(code)
+            }
+        )
+    }
+
+    registerState.lastReceipt?.let { receipt ->
+        ReceiptDialog(
+            transaction = receipt,
+            storeProfile = store,
+            onDismiss = { viewModel.dismissReceipt() },
+            onStatusMessage = { viewModel.showMessage(it) }
+        )
+    }
+
+    if (showOperatorPicker) {
+        AlertDialog(
+            onDismissRequest = { showOperatorPicker = false },
+            title = { Text("Pilih Operator Kasir") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    operators.filter { it.active }.forEach { op ->
+                        ListItem(
+                            headlineContent = { Text(op.name, fontWeight = FontWeight.SemiBold) },
+                            supportingContent = { Text("Role: ${op.role}") },
+                            leadingContent = {
+                                RadioButton(
+                                    selected = activeOp?.id == op.id,
+                                    onClick = {
+                                        viewModel.selectOperator(op)
+                                        showOperatorPicker = false
+                                    }
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                viewModel.selectOperator(op)
+                                showOperatorPicker = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOperatorPicker = false }) { Text("Tutup") }
+            }
+        )
+    }
+
+    if (showCheckoutSheet) {
+        CheckoutBottomSheet(
+            registerState = registerState,
+            store = store,
+            totals = totals,
+            customers = customers,
+            priceTiers = priceTiers,
+            discounts = discounts,
+            cashboxes = cashboxes,
+            onDismiss = { showCheckoutSheet = false },
+            onSelectCustomer = viewModel::selectCustomer,
+            onSelectTier = viewModel::selectPriceTier,
+            onSelectDiscount = viewModel::selectDiscountPackage,
+            onSelectCashbox = viewModel::selectCashbox,
+            onUpdateQty = viewModel::updateCartQuantity,
+            onClearCart = {
+                viewModel.clearCart()
+                showCheckoutSheet = false
+            },
+            onCheckout = { method, paid, notes, dueDate ->
+                showCheckoutSheet = false
+                viewModel.checkoutSale(method, paid, notes, dueDate)
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Store & Queue Header
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (storeLogoFile != null) {
+                            AsyncImage(
+                                model = storeLogoFile,
+                                contentDescription = "Logo Toko",
+                                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_default_store_logo_1797249032888),
+                                contentDescription = "Logo Toko",
+                                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = store.storeName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showOperatorPicker = true }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Badge,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Kasir: ${activeOp?.name ?: "Owner"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (store.queueEnabled) {
+                            AssistChip(
+                                onClick = { viewModel.resetQueueNumber() },
+                                label = {
+                                    Text(
+                                        text = "Antrian ${formatQueueCode(store.queuePrefix, store.nextQueueNumber)}",
+                                        style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.ConfirmationNumber,
+                                        contentDescription = "Nomor Antrian",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                        IconButton(onClick = onNavigateToSalesHistory) {
+                            Icon(Icons.Filled.History, contentDescription = "Riwayat Penjualan")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Search & Barcode Scanner Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = registerState.searchQuery,
+                        onValueChange = {
+                            viewModel.setSearchQuery(it)
+                            barcodeQuickInput = it
+                        },
+                        placeholder = { Text("Cari nama / scan barcode...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (registerState.searchQuery.isNotBlank()) {
+                                IconButton(onClick = {
+                                    viewModel.setSearchQuery("")
+                                    barcodeQuickInput = ""
+                                }) {
+                                    Icon(Icons.Filled.Clear, contentDescription = "Hapus pencarian")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (barcodeQuickInput.isNotBlank() && viewModel.addProductByBarcode(barcodeQuickInput)) {
+                                    viewModel.setSearchQuery("")
+                                    barcodeQuickInput = ""
+                                }
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pos_search_input")
+                    )
+
+                    FilledTonalIconButton(
+                        onClick = { showScanner = true },
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("pos_barcode_scan_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = "Scan Barcode Kamera"
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Category Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = registerState.selectedCategory == "Semua",
+                        onClick = { viewModel.setSelectedCategory("Semua") },
+                        label = { Text("Semua") }
+                    )
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = registerState.selectedCategory == cat.name,
+                            onClick = { viewModel.setSelectedCategory(cat.name) },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Product Grid
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (productsState) {
+                is UiState.Loading -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
+                is UiState.Error -> {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Warning,
+                        title = "Gagal Memuat Produk",
+                        description = (productsState as UiState.Error).message
+                    )
+                }
+                is UiState.Success -> {
+                    if (filteredProducts.isEmpty()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            EmptyStateCard(
+                                icon = Icons.Filled.Inventory2,
+                                title = if (products.isEmpty()) "Belum Ada Produk" else "Produk Tidak Ditemukan",
+                                description = if (products.isEmpty()) {
+                                    "Tambahkan produk pertama Anda di menu Data Produk untuk mulai berjualan."
+                                } else {
+                                    "Coba kata kunci lain atau scan barcode produk lain."
+                                },
+                                actionLabel = if (products.isEmpty()) "Tambah Produk" else null,
+                                onAction = if (products.isEmpty()) onNavigateToProducts else null
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 156.dp),
+                            contentPadding = PaddingValues(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredProducts, key = { it.id }) { product ->
+                                val inCartQty = registerState.cart.firstOrNull { it.product.id == product.id }?.quantity ?: 0L
+                                val displayPrice = viewModel.unitPriceWithTier(product.sellPrice, registerState.selectedPriceTier)
+                                PosProductCard(
+                                    product = product,
+                                    displayPrice = displayPrice,
+                                    inCartQty = inCartQty,
+                                    onClick = { viewModel.addProductToCart(product) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sticky Checkout Cart Bar
+        if (registerState.cart.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                tonalElevation = 6.dp,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showCheckoutSheet = true }
+                    .testTag("pos_cart_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary
+                        ) {
+                            Text(
+                                text = "$totalQty",
+                                style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                                color = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Total Belanja",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
+                            Text(
+                                text = formatRupiah(totals.grandTotal),
+                                style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { showCheckoutSheet = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("pos_bayar_button")
+                    ) {
+                        Text("Bayar", fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosProductCard(
+    product: Product,
+    displayPrice: Double,
+    inCartQty: Long,
+    onClick: () -> Unit
+) {
+    val isLowStock = product.stock <= product.minStock
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = product.categoryName.ifBlank { "Umum" },
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (inCartQty > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Text(
+                            text = "${inCartQty}x",
+                            style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (product.barcode.isNotBlank()) {
+                Text(
+                    text = product.barcode,
+                    style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = formatRupiah(displayPrice),
+                    style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Stok ${product.stock}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isLowStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CheckoutBottomSheet(
+    registerState: com.example.ui.viewmodel.PosRegisterUiState,
+    store: StoreProfile,
+    totals: com.example.ui.viewmodel.CartTotals,
+    customers: List<Customer>,
+    priceTiers: List<PriceTier>,
+    discounts: List<DiscountPackage>,
+    cashboxes: List<Cashbox>,
+    onDismiss: () -> Unit,
+    onSelectCustomer: (Customer?) -> Unit,
+    onSelectTier: (PriceTier?) -> Unit,
+    onSelectDiscount: (DiscountPackage?) -> Unit,
+    onSelectCashbox: (Cashbox?) -> Unit,
+    onUpdateQty: (String, Long) -> Unit,
+    onClearCart: () -> Unit,
+    onCheckout: (paymentMethod: String, paidAmount: Double, notes: String, dueDate: String) -> Unit
+) {
+    var paymentMethod by remember { mutableStateOf("TUNAI") }
+    var paidInput by remember(totals.grandTotal) { mutableStateOf(totals.grandTotal.toLong().toString()) }
+    var notes by remember { mutableStateOf("") }
+    var dueDateText by remember { mutableStateOf("") }
+    var showCustomerMenu by remember { mutableStateOf(false) }
+    var showTierMenu by remember { mutableStateOf(false) }
+    var showDiscountMenu by remember { mutableStateOf(false) }
+    var showCashboxMenu by remember { mutableStateOf(false) }
+
+    val activeCashbox = registerState.selectedCashbox
+        ?: cashboxes.firstOrNull { it.defaultBox }
+        ?: cashboxes.firstOrNull()
+
+    val paidNumeric = paidInput.toDoubleOrNull() ?: 0.0
+    val change = (paidNumeric - totals.grandTotal).coerceAtLeast(0.0)
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ringkasan & Pembayaran",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = onClearCart) {
+                    Text("Kosongkan", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Cart items
+            registerState.cart.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(item.product.name, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = formatRupiah(item.product.sellPrice),
+                            style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onUpdateQty(item.product.id, item.quantity - 1) }) {
+                            Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
+                        }
+                        Text(
+                            text = "${item.quantity}",
+                            style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        IconButton(onClick = { onUpdateQty(item.product.id, item.quantity + 1) }) {
+                            Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            // Customer, Price Tier, Discount, Cashbox selectors
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { showCustomerMenu = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = registerState.selectedCustomer?.name ?: "Pelanggan: Umum",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DropdownMenu(expanded = showCustomerMenu, onDismissRequest = { showCustomerMenu = false }) {
+                        DropdownMenuItem(text = { Text("Umum") }, onClick = {
+                            onSelectCustomer(null); showCustomerMenu = false
+                        })
+                        customers.forEach { cust ->
+                            DropdownMenuItem(text = { Text("${cust.name} (${cust.priceTierName})") }, onClick = {
+                                onSelectCustomer(cust); showCustomerMenu = false
+                            })
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { showTierMenu = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Level: ${registerState.selectedPriceTier?.name ?: "Reguler"}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DropdownMenu(expanded = showTierMenu, onDismissRequest = { showTierMenu = false }) {
+                        priceTiers.forEach { tier ->
+                            DropdownMenuItem(
+                                text = { Text("${tier.name} (${tier.adjustmentPercent.toInt()}%)") },
+                                onClick = { onSelectTier(tier); showTierMenu = false }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { showDiscountMenu = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = registerState.selectedDiscount?.name ?: "Paket Diskon: Tidak Ada",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DropdownMenu(expanded = showDiscountMenu, onDismissRequest = { showDiscountMenu = false }) {
+                        DropdownMenuItem(text = { Text("Tanpa Diskon") }, onClick = {
+                            onSelectDiscount(null); showDiscountMenu = false
+                        })
+                        discounts.filter { it.active }.forEach { pkg ->
+                            val desc = if (pkg.discountType == "PERCENT") "${pkg.discountValue.toInt()}%" else formatRupiah(pkg.discountValue)
+                            DropdownMenuItem(
+                                text = { Text("${pkg.name} (-$desc)") },
+                                onClick = { onSelectDiscount(pkg); showDiscountMenu = false }
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { showCashboxMenu = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = activeCashbox?.name ?: "Pilih Cashbox",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DropdownMenu(expanded = showCashboxMenu, onDismissRequest = { showCashboxMenu = false }) {
+                        cashboxes.forEach { box ->
+                            DropdownMenuItem(
+                                text = { Text("${box.name} (${formatRupiah(box.balance)})") },
+                                onClick = { onSelectCashbox(box); showCashboxMenu = false }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Metode Pembayaran", style = MaterialTheme.typography.labelLarge)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("TUNAI", "QRIS", "TRANSFER", "TEMPO").forEach { method ->
+                    FilterChip(
+                        selected = paymentMethod == method,
+                        onClick = {
+                            paymentMethod = method
+                            paidInput = if (method == "TEMPO") "0" else totals.grandTotal.toLong().toString()
+                        },
+                        label = { Text(if (method == "TEMPO") "Kredit / Piutang" else method) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = paidInput,
+                onValueChange = { if (it.all { ch -> ch.isDigit() }) paidInput = it },
+                label = { Text(if (paymentMethod == "TEMPO") "Uang Muka / DP (Rp)" else "Jumlah Bayar (Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (paymentMethod == "TUNAI") {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        totals.grandTotal.toLong(),
+                        50000L,
+                        100000L,
+                        200000L
+                    ).distinct().forEach { preset ->
+                        AssistChip(
+                            onClick = { paidInput = preset.toString() },
+                            label = { Text(formatRupiah(preset.toDouble())) }
+                        )
+                    }
+                }
+            }
+
+            if (paymentMethod == "TEMPO") {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = dueDateText,
+                    onValueChange = { dueDateText = it },
+                    label = { Text("Jatuh Tempo Piutang (cth: 2026-12-30)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Catatan Nota (Opsional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Subtotal")
+                        Text(formatRupiah(totals.subtotal), style = MonoNumberStyle)
+                    }
+                    if (totals.discountAmount > 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Diskon")
+                            Text("-${formatRupiah(totals.discountAmount)}", style = MonoNumberStyle)
+                        }
+                    }
+                    if (totals.taxAmount > 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Pajak (${store.taxPercent.toInt()}%)")
+                            Text(formatRupiah(totals.taxAmount), style = MonoNumberStyle)
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("TOTAL", fontWeight = FontWeight.Bold)
+                        Text(
+                            formatRupiah(totals.grandTotal),
+                            style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (paymentMethod == "TUNAI") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Kembalian")
+                            Text(formatRupiah(change), style = MonoNumberStyle)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = { onCheckout(paymentMethod, paidNumeric, notes, dueDateText) },
+                enabled = paymentMethod == "TEMPO" || paidNumeric >= totals.grandTotal,
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_checkout_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Selesaikan Transaksi & Cetak Nota", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}

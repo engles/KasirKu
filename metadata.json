@@ -1,0 +1,6 @@
+{
+  "name": "KasirKu",
+  "description": "Aplikasi kasir POS lengkap dengan stok produk, transaksi keuangan, arus kas, laporan, barcode scanner, printer Bluetooth, nomor antrian, dan kirim nota WhatsApp/SMS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

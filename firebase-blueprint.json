@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "StoreProfile": {
+      "title": "StoreProfile",
+      "description": "Store profile, queue counter, printer, and mode settings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "taxPercent": { "type": "number" },
+        "receiptFooter": { "type": "string" },
+        "queuePrefix": { "type": "string" },
+        "nextQueueNumber": { "type": "integer" },
+        "queueEnabled": { "type": "boolean" },
+        "posMode": { "type": "string", "enum": ["RETAIL", "RESTO_ANTRIAN"] },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "printerName": { "type": "string" },
+        "printerAddress": { "type": "string" },
+        "printerPaperMm": { "type": "integer" },
+        "autoPrint": { "type": "boolean" },
+        "pinEnabled": { "type": "boolean" },
+        "pinHash": { "type": "string" },
+        "hiddenMenus": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "storeName", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Product item with barcode, pricing, and stock",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "buyPrice": { "type": "number" },
+        "sellPrice": { "type": "number" },
+        "stock": { "type": "integer" },
+        "minStock": { "type": "integer" },
+        "unit": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "sellPrice", "stock", "createdAt", "updatedAt"]
+    },
+    "DiscountPackage": {
+      "title": "DiscountPackage",
+      "description": "Promotional discount package",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "discountType": { "type": "string", "enum": ["PERCENT", "AMOUNT"] },
+        "discountValue": { "type": "number" },
+        "minPurchase": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "discountType", "discountValue", "createdAt", "updatedAt"]
+    },
+    "PriceTier": {
+      "title": "PriceTier",
+      "description": "Customer price tier level",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "adjustmentPercent": { "type": "number" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "adjustmentPercent", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer contact",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "priceTierId": { "type": "string" },
+        "priceTierName": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier contact",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "company": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "Operator": {
+      "title": "Operator",
+      "description": "POS cashier or staff operator",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "KASIR", "GUDANG"] },
+        "pinCode": { "type": "string" },
+        "phone": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "role", "createdAt", "updatedAt"]
+    },
+    "Cashbox": {
+      "title": "Cashbox",
+      "description": "Cash drawer or payment account",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "boxType": { "type": "string", "enum": ["TUNAI", "BANK", "EWALLET"] },
+        "balance": { "type": "number" },
+        "defaultBox": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "boxType", "balance", "createdAt", "updatedAt"]
+    },
+    "CashFlow": {
+      "title": "CashFlow",
+      "description": "Cash flow ledger entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cashboxId": { "type": "string" },
+        "cashboxName": { "type": "string" },
+        "flowType": { "type": "string", "enum": ["IN", "OUT", "TRANSFER_IN", "TRANSFER_OUT"] },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "note": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "epochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cashboxId", "flowType", "category", "amount", "epochMillis", "createdAt", "updatedAt"]
+    },
+    "ProductTransaction": {
+      "title": "ProductTransaction",
+      "description": "Sales, sales return, purchase, and purchase return transaction",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "txType": { "type": "string", "enum": ["PENJUALAN", "RETUR_PENJUALAN", "PEMBELIAN", "RETUR_PEMBELIAN"] },
+        "queueNumber": { "type": "string" },
+        "contactId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "cashboxId": { "type": "string" },
+        "cashboxName": { "type": "string" },
+        "priceTierName": { "type": "string" },
+        "discountName": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["TUNAI", "QRIS", "TRANSFER", "TEMPO"] },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "items": { "type": "array" },
+        "epochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "invoiceNumber", "txType", "totalAmount", "items", "epochMillis", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "General expense, shipping expense, or other income",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "txType": { "type": "string", "enum": ["PENGELUARAN_UMUM", "PENGELUARAN_PENGIRIMAN", "PEMASUKAN_LAIN"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "cashboxId": { "type": "string" },
+        "cashboxName": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "notes": { "type": "string" },
+        "epochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "txType", "title", "amount", "cashboxId", "epochMillis", "createdAt", "updatedAt"]
+    },
+    "DebtRecord": {
+      "title": "DebtRecord",
+      "description": "Payable (Hutang) or Receivable (Piutang) record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["HUTANG", "PIUTANG"] },
+        "contactId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["BELUM_LUNAS", "CICILAN", "LUNAS"] },
+        "dueDateText": { "type": "string" },
+        "notes": { "type": "string" },
+        "referenceInvoice": { "type": "string" },
+        "epochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "kind", "contactName", "totalAmount", "paidAmount", "status", "epochMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/store_profile/{profileId}": {
+      "schema": { "$ref": "#/entities/StoreProfile" },
+      "description": "User store profile and app settings"
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Product categories"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store products and inventory"
+    },
+    "/users/{userId}/discount_packages/{packageId}": {
+      "schema": { "$ref": "#/entities/DiscountPackage" },
+      "description": "Discount packages"
+    },
+    "/users/{userId}/price_tiers/{tierId}": {
+      "schema": { "$ref": "#/entities/PriceTier" },
+      "description": "Price level tiers"
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer directory"
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory"
+    },
+    "/users/{userId}/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "POS cashier operators"
+    },
+    "/users/{userId}/cashboxes/{cashboxId}": {
+      "schema": { "$ref": "#/entities/Cashbox" },
+      "description": "Cashboxes and payment accounts"
+    },
+    "/users/{userId}/cash_flows/{flowId}": {
+      "schema": { "$ref": "#/entities/CashFlow" },
+      "description": "Cash flow ledger entries"
+    },
+    "/users/{userId}/product_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/ProductTransaction" },
+      "description": "Product sales, purchases, and returns"
+    },
+    "/users/{userId}/financial_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "General/shipping expenses and other income"
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtRecord" },
+      "description": "Payables (Hutang) and Receivables (Piutang)"
+    }
+  }
+}
