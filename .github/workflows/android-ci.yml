@@ -74,7 +74,7 @@ jobs:
           chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
+        run: ./gradlew :app:testDebugUnitTest :app:signingReport --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
 
       - name: Upload test reports on failure
         if: failure()
