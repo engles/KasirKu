@@ -55,21 +55,6 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-@Suppress("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName
-    )
-    if (resId == 0) return null
-    return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    }
-}
-
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -85,7 +70,9 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
         onUnauthenticated()
         return
     }
@@ -127,8 +114,10 @@ fun onGoogleSignInClicked(
         onAuthError("Activity tidak tersedia untuk Google Sign-In")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Konfigurasi default_web_client_id belum ditemukan")
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        onAuthError("Konfigurasi default_web_client_id belum ditemukan di google-services.json")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -148,11 +137,29 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+            val detail = e.message?.takeIf { it.isNotBlank() }
+            if (detail != null && (detail.contains("28444") || detail.contains("Developer", ignoreCase = true) || detail.contains("16"))) {
+                onAuthError("Login Google ditolak ($detail). Pastikan SHA-1 keystore APK terdaftar di Firebase Console.")
+            } else {
+                onAuthError("Proses login dibatalkan. Jika gagal setelah memilih akun, pastikan SHA-1 keystore APK terdaftar di Firebase Console.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Gagal masuk dengan Google")
+            val rawMsg = e.localizedMessage ?: e.message ?: e::class.java.simpleName
+            val friendlyMsg = if (
+                rawMsg.contains("28444") ||
+                rawMsg.contains("Developer", ignoreCase = true) ||
+                rawMsg.contains("10:") ||
+                rawMsg.contains("16:") ||
+                rawMsg.contains("Cannot find a matching credential", ignoreCase = true)
+            ) {
+                "Gagal login Google ($rawMsg). Pastikan SHA-1 sertifikat penandatangan APK (debug/release) sudah didaftarkan di Firebase Console dan google-services.json sudah diperbarui."
+            } else {
+                "Gagal masuk dengan Google: $rawMsg"
+            }
+            onAuthError(friendlyMsg)
         }
     }
 }

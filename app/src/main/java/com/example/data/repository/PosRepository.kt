@@ -134,6 +134,9 @@ class PosRepository(
     fun observeDebts(uid: String) =
         observeCollection(uid, "debts", DebtRecord::class.java, "epochMillis", true)
 
+    fun observeDevices(uid: String) =
+        observeCollection(uid, "device", DeviceInfo::class.java, "lastSeenEpochMillis", true)
+
     suspend fun ensureInitialWorkspace(): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login"))
         val profileRef = userDoc(uid).collection("store_profile").document("main")
@@ -234,6 +237,30 @@ class PosRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun upsertDeviceInfo(deviceId: String, info: DeviceInfo): Result<Unit> {
+        var path = "users/unauthenticated/device/$deviceId"
+        return try {
+            val uid = requireUserId()
+            require(deviceId.isNotBlank()) { "ID perangkat tidak boleh kosong" }
+            val docRef = userDoc(uid).collection("device").document(deviceId)
+            path = docRef.path
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(info.toUpdateMap()).await()
+            } else {
+                docRef.set(info.toCreateMap(uid)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDeviceInfo(deviceId: String): Result<Unit> = deleteGeneric("device", deviceId)
 
     // Generic CRUD helpers for master data
     suspend fun saveCategory(category: Category): Result<Unit> = saveGeneric(

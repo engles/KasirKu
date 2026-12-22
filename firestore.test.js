@@ -328,3 +328,129 @@ test("ProductTransaction, FinancialTransaction, CashFlow, and DebtRecord validat
       })
   );
 });
+
+test("Role-based hidden menus on StoreProfile and Device collection CRUD & isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  // Create StoreProfile with roleHiddenMenus
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("store_profile")
+      .doc("main")
+      .set({
+        userId: ALICE_UID,
+        storeName: "KasirKu Bistro",
+        posMode: "RESTO_ANTRIAN",
+        roleHiddenMenus: {
+          OWNER: [],
+          KASIR: ["PEMBELIAN", "PENGATURAN"],
+          GUDANG: ["PENJUALAN"],
+        },
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+
+  // Reject invalid role key in roleHiddenMenus
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("store_profile")
+      .doc("main")
+      .update({
+        roleHiddenMenus: {
+          UNKNOWN_ROLE: ["PEMBELIAN"],
+        },
+        updatedAt: new Date(Date.now() - 1000),
+      })
+  );
+
+  // Device create, read, update by owner
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("device")
+      .doc("dev_pixel_01")
+      .set({
+        userId: ALICE_UID,
+        deviceName: "Google Pixel 8",
+        deviceType: "Handphone",
+        manufacturer: "Google",
+        model: "Pixel 8",
+        osName: "Android",
+        osVersion: "Android 14 (API 34)",
+        sdkInt: 34,
+        appVersion: "1.0",
+        lastSeenEpochMillis: Date.now() - 1000,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("device").get()
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("device")
+      .doc("dev_pixel_01")
+      .update({
+        osVersion: "Android 15 (API 35)",
+        sdkInt: 35,
+        lastSeenEpochMillis: Date.now() - 500,
+        updatedAt: new Date(Date.now() - 500),
+      })
+  );
+
+  // Cross-user isolation on device collection
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("device").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("device")
+      .doc("dev_bob_01")
+      .set({
+        userId: ALICE_UID,
+        deviceName: "Rogue",
+        deviceType: "Handphone",
+        osName: "Android",
+        osVersion: "Android 14",
+        lastSeenEpochMillis: Date.now() - 500,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+
+  // Reject ghost id field in device doc
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("device")
+      .doc("dev_ghost")
+      .set({
+        id: "dev_ghost",
+        userId: ALICE_UID,
+        deviceName: "Ghost Phone",
+        deviceType: "Handphone",
+        osName: "Android",
+        osVersion: "Android 14",
+        lastSeenEpochMillis: Date.now() - 500,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+});
+

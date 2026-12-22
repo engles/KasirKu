@@ -58,7 +58,20 @@ service cloud.firestore {
              (!('autoPrint' in data) || data.autoPrint is bool) &&
              (!('pinEnabled' in data) || data.pinEnabled is bool) &&
              (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
-             (!('hiddenMenus' in data) || (data.hiddenMenus is list && data.hiddenMenus.size() <= 30 && (data.hiddenMenus.size() == 0 || data.hiddenMenus[0] is string)));
+             (!('hiddenMenus' in data) || (data.hiddenMenus is list && data.hiddenMenus.size() <= 40 && (data.hiddenMenus.size() == 0 || data.hiddenMenus[0] is string))) &&
+             (!('roleHiddenMenus' in data) || isValidRoleHiddenMenus(data.roleHiddenMenus));
+    }
+
+    function isValidMenuList(val) {
+      return val is list && val.size() <= 40 && (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidRoleHiddenMenus(m) {
+      return m is map &&
+             m.keys().hasOnly(['OWNER', 'KASIR', 'GUDANG']) &&
+             (!('OWNER' in m) || isValidMenuList(m['OWNER'])) &&
+             (!('KASIR' in m) || isValidMenuList(m['KASIR'])) &&
+             (!('GUDANG' in m) || isValidMenuList(m['GUDANG']));
     }
 
     function isValidCategory(data, userId) {
@@ -200,6 +213,19 @@ service cloud.firestore {
              data.epochMillis is int && data.epochMillis > 0;
     }
 
+    function isValidDeviceInfo(data, userId) {
+      return data.userId == userId &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 150 &&
+             data.deviceType is string && data.deviceType.size() >= 1 && data.deviceType.size() <= 100 &&
+             (!('manufacturer' in data) || (data.manufacturer is string && data.manufacturer.size() <= 80)) &&
+             (!('model' in data) || (data.model is string && data.model.size() <= 100)) &&
+             data.osName is string && data.osName.size() >= 1 && data.osName.size() <= 40 &&
+             data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 80 &&
+             (!('sdkInt' in data) || (data.sdkInt is int && data.sdkInt >= 1 && data.sdkInt <= 200)) &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 40)) &&
+             data.lastSeenEpochMillis is int && data.lastSeenEpochMillis > 0;
+    }
+
     match /users/{userId} {
       allow get, delete: if isOwner(userId);
 
@@ -210,12 +236,12 @@ service cloud.firestore {
                          isValidTimestampsOnCreate(incoming()) &&
                          isValidStoreProfile(incoming(), userId) &&
                          incoming().keys().hasAll(['userId', 'storeName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'storeName', 'tagline', 'phone', 'email', 'address', 'latitude', 'longitude', 'taxPercent', 'receiptFooter', 'queuePrefix', 'nextQueueNumber', 'queueEnabled', 'posMode', 'themeMode', 'printerName', 'printerAddress', 'printerPaperMm', 'autoPrint', 'pinEnabled', 'pinHash', 'hiddenMenus', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['userId', 'storeName', 'tagline', 'phone', 'email', 'address', 'latitude', 'longitude', 'taxPercent', 'receiptFooter', 'queuePrefix', 'nextQueueNumber', 'queueEnabled', 'posMode', 'themeMode', 'printerName', 'printerAddress', 'printerPaperMm', 'autoPrint', 'pinEnabled', 'pinHash', 'hiddenMenus', 'roleHiddenMenus', 'createdAt', 'updatedAt']);
         allow update: if isOwner(userId) && isValidId(profileId) &&
                          isValidTimestampsOnUpdate(incoming()) &&
                          isValidStoreProfile(incoming(), userId) &&
                          incoming().userId == existing().userId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'tagline', 'phone', 'email', 'address', 'latitude', 'longitude', 'taxPercent', 'receiptFooter', 'queuePrefix', 'nextQueueNumber', 'queueEnabled', 'posMode', 'themeMode', 'printerName', 'printerAddress', 'printerPaperMm', 'autoPrint', 'pinEnabled', 'pinHash', 'hiddenMenus', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'tagline', 'phone', 'email', 'address', 'latitude', 'longitude', 'taxPercent', 'receiptFooter', 'queuePrefix', 'nextQueueNumber', 'queueEnabled', 'posMode', 'themeMode', 'printerName', 'printerAddress', 'printerPaperMm', 'autoPrint', 'pinEnabled', 'pinHash', 'hiddenMenus', 'roleHiddenMenus', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
 
@@ -399,6 +425,22 @@ service cloud.firestore {
                          incoming().totalAmount == existing().totalAmount &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'status', 'dueDateText', 'notes', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(debtId);
+      }
+
+      match /device/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidTimestampsOnCreate(incoming()) &&
+                         isValidDeviceInfo(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'deviceName', 'deviceType', 'osName', 'osVersion', 'lastSeenEpochMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceName', 'deviceType', 'manufacturer', 'model', 'osName', 'osVersion', 'sdkInt', 'appVersion', 'lastSeenEpochMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidTimestampsOnUpdate(incoming()) &&
+                         isValidDeviceInfo(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'deviceType', 'manufacturer', 'model', 'osName', 'osVersion', 'sdkInt', 'appVersion', 'lastSeenEpochMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(deviceId);
       }
     }
   }

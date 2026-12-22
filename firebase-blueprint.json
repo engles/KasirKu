@@ -27,6 +27,7 @@
         "pinEnabled": { "type": "boolean" },
         "pinHash": { "type": "string" },
         "hiddenMenus": { "type": "array" },
+        "roleHiddenMenus": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -253,6 +254,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "kind", "contactName", "totalAmount", "paidAmount", "status", "epochMillis", "createdAt", "updatedAt"]
+    },
+    "DeviceInfo": {
+      "title": "DeviceInfo",
+      "description": "Registered device information including device type and operating system",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "deviceType": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "model": { "type": "string" },
+        "osName": { "type": "string" },
+        "osVersion": { "type": "string" },
+        "sdkInt": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "lastSeenEpochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "deviceType", "osName", "osVersion", "lastSeenEpochMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -307,6 +328,10 @@
     "/users/{userId}/debts/{debtId}": {
       "schema": { "$ref": "#/entities/DebtRecord" },
       "description": "Payables (Hutang) and Receivables (Piutang)"
+    },
+    "/users/{userId}/device/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceInfo" },
+      "description": "Registered device details (device type and OS)"
     }
   }
 }

@@ -1,22 +1,130 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.Operator
 import com.example.data.model.StoreProfile
-import com.example.ui.components.KasirTopBar
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MenuHubTile
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
+
+@Composable
+private fun rememberRoleMenuContext(viewModel: PosViewModel): Triple<StoreProfile, Operator?, Set<String>> {
+    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
+    val registerState by viewModel.registerState.collectAsStateWithLifecycle()
+
+    val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
+    val activeOp = registerState.activeOperator ?: operators.firstOrNull { it.active }
+    val activeRole = activeOp?.role ?: "OWNER"
+    val hidden = store.hiddenMenusForRole(activeRole)
+    return Triple(store, activeOp, hidden)
+}
+
+@Composable
+private fun ActiveRoleChipBanner(
+    viewModel: PosViewModel,
+    activeOperator: Operator?
+) {
+    val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
+    val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
+    var showPicker by remember { mutableStateOf(false) }
+
+    if (showPicker) {
+        AlertDialog(
+            onDismissRequest = { showPicker = false },
+            title = { Text("Pilih Operator & Role") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    operators.filter { it.active }.forEach { op ->
+                        ListItem(
+                            headlineContent = { Text(op.name, fontWeight = FontWeight.SemiBold) },
+                            supportingContent = { Text("Role: ${op.role}") },
+                            leadingContent = {
+                                RadioButton(
+                                    selected = activeOperator?.id == op.id,
+                                    onClick = {
+                                        viewModel.selectOperator(op)
+                                        showPicker = false
+                                    }
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                viewModel.selectOperator(op)
+                                showPicker = false
+                            }
+                        )
+                    }
+                    if (operators.none { it.active }) {
+                        Text("Belum ada operator aktif. Tambahkan operator di menu Kelola > Operator.")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPicker = false }) { Text("Tutup") }
+            }
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { showPicker = true }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Badge,
+                    contentDescription = "Role Aktif",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Column {
+                    Text(
+                        text = "${activeOperator?.name ?: "Owner"} • Role ${activeOperator?.role ?: "OWNER"}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "Ketuk untuk ganti operator / role",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            Icon(
+                Icons.Filled.SwapHoriz,
+                contentDescription = "Ganti Operator",
+                tint = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
 
 @Composable
 fun TransactionsHubScreen(
@@ -25,8 +133,17 @@ fun TransactionsHubScreen(
     onOpenProductTx: (String) -> Unit,
     onOpenFinancialTx: (String) -> Unit
 ) {
-    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
-    val hidden = (storeState as? UiState.Success)?.data?.hiddenMenus.orEmpty()
+    val (_, activeOp, hidden) = rememberRoleMenuContext(viewModel)
+    val activeRole = activeOp?.role ?: "OWNER"
+
+    val hasProductMenus = listOf("PENJUALAN", "RETUR_PENJUALAN", "PEMBELIAN", "RETUR_PEMBELIAN").any { it !in hidden }
+    val hasFinanceMenus = listOf(
+        "PENGELUARAN_UMUM",
+        "PENGELUARAN_PENGIRIMAN",
+        "PEMASUKAN_LAIN",
+        "HUTANG",
+        "PIUTANG"
+    ).any { it !in hidden }
 
     Column(
         modifier = Modifier
@@ -35,34 +152,51 @@ fun TransactionsHubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Transaksi Produk", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile("Penjualan", "Buka layar kasir & scan barcode", Icons.Filled.PointOfSale, onClick = onOpenPenjualan)
-        if ("RETUR_PENJUALAN" !in hidden) {
-            MenuHubTile("Retur Penjualan", "Pengembalian barang dari pelanggan", Icons.Filled.AssignmentReturn, onClick = { onOpenProductTx("RETUR_PENJUALAN") })
-        }
-        if ("PEMBELIAN" !in hidden) {
-            MenuHubTile("Pembelian", "Kulakan / pembelian stok dari supplier", Icons.Filled.AddShoppingCart, onClick = { onOpenProductTx("PEMBELIAN") })
-        }
-        if ("RETUR_PEMBELIAN" !in hidden) {
-            MenuHubTile("Retur Pembelian", "Pengembalian barang ke supplier", Icons.Filled.Replay, onClick = { onOpenProductTx("RETUR_PEMBELIAN") })
+        ActiveRoleChipBanner(viewModel = viewModel, activeOperator = activeOp)
+
+        if (!hasProductMenus && !hasFinanceMenus) {
+            EmptyStateCard(
+                icon = Icons.Filled.Lock,
+                title = "Menu Transaksi Disembunyikan",
+                description = "Semua menu transaksi dinonaktifkan untuk role $activeRole. Hubungi Owner atau ubah di Pengaturan Menu."
+            )
+            return@Column
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("Transaksi Keuangan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        if ("PENGELUARAN_UMUM" !in hidden) {
-            MenuHubTile("Pengeluaran Umum", "Biaya listrik, gaji, sewa & operasional", Icons.Filled.ReceiptLong, onClick = { onOpenFinancialTx("PENGELUARAN_UMUM") })
+        if (hasProductMenus) {
+            Text("Transaksi Produk", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("PENJUALAN" !in hidden) {
+                MenuHubTile("Penjualan", "Buka layar kasir & scan barcode", Icons.Filled.PointOfSale, onClick = onOpenPenjualan)
+            }
+            if ("RETUR_PENJUALAN" !in hidden) {
+                MenuHubTile("Retur Penjualan", "Pengembalian barang dari pelanggan", Icons.Filled.AssignmentReturn, onClick = { onOpenProductTx("RETUR_PENJUALAN") })
+            }
+            if ("PEMBELIAN" !in hidden) {
+                MenuHubTile("Pembelian", "Kulakan / pembelian stok dari supplier", Icons.Filled.AddShoppingCart, onClick = { onOpenProductTx("PEMBELIAN") })
+            }
+            if ("RETUR_PEMBELIAN" !in hidden) {
+                MenuHubTile("Retur Pembelian", "Pengembalian barang ke supplier", Icons.Filled.Replay, onClick = { onOpenProductTx("RETUR_PEMBELIAN") })
+            }
         }
-        if ("PENGELUARAN_PENGIRIMAN" !in hidden) {
-            MenuHubTile("Pengeluaran Pengiriman", "Ongkos kirim & ekspedisi", Icons.Filled.LocalShipping, onClick = { onOpenFinancialTx("PENGELUARAN_PENGIRIMAN") })
-        }
-        if ("PEMASUKAN_LAIN" !in hidden) {
-            MenuHubTile("Pemasukan Lain-lain", "Pendapatan non-penjualan produk", Icons.Filled.Savings, onClick = { onOpenFinancialTx("PEMASUKAN_LAIN") })
-        }
-        if ("HUTANG" !in hidden) {
-            MenuHubTile("Hutang", "Catatan hutang ke supplier & cicilan", Icons.Filled.MoneyOff, onClick = { onOpenFinancialTx("HUTANG") })
-        }
-        if ("PIUTANG" !in hidden) {
-            MenuHubTile("Piutang", "Catatan piutang pelanggan & tagihan", Icons.Filled.AccountBalanceWallet, onClick = { onOpenFinancialTx("PIUTANG") })
+
+        if (hasFinanceMenus) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("Transaksi Keuangan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("PENGELUARAN_UMUM" !in hidden) {
+                MenuHubTile("Pengeluaran Umum", "Biaya listrik, gaji, sewa & operasional", Icons.Filled.ReceiptLong, onClick = { onOpenFinancialTx("PENGELUARAN_UMUM") })
+            }
+            if ("PENGELUARAN_PENGIRIMAN" !in hidden) {
+                MenuHubTile("Pengeluaran Pengiriman", "Ongkos kirim & ekspedisi", Icons.Filled.LocalShipping, onClick = { onOpenFinancialTx("PENGELUARAN_PENGIRIMAN") })
+            }
+            if ("PEMASUKAN_LAIN" !in hidden) {
+                MenuHubTile("Pemasukan Lain-lain", "Pendapatan non-penjualan produk", Icons.Filled.Savings, onClick = { onOpenFinancialTx("PEMASUKAN_LAIN") })
+            }
+            if ("HUTANG" !in hidden) {
+                MenuHubTile("Hutang", "Catatan hutang ke supplier & cicilan", Icons.Filled.MoneyOff, onClick = { onOpenFinancialTx("HUTANG") })
+            }
+            if ("PIUTANG" !in hidden) {
+                MenuHubTile("Piutang", "Catatan piutang pelanggan & tagihan", Icons.Filled.AccountBalanceWallet, onClick = { onOpenFinancialTx("PIUTANG") })
+            }
         }
     }
 }
@@ -74,8 +208,12 @@ fun ManageHubScreen(
     onOpenContacts: (String) -> Unit,
     onOpenFinance: (String) -> Unit
 ) {
-    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
-    val hidden = (storeState as? UiState.Success)?.data?.hiddenMenus.orEmpty()
+    val (_, activeOp, hidden) = rememberRoleMenuContext(viewModel)
+    val activeRole = activeOp?.role ?: "OWNER"
+
+    val hasProductMenus = listOf("KATEGORI", "PRODUK", "STOK", "PAKET_DISKON", "LEVEL_HARGA").any { it !in hidden }
+    val hasContactMenus = listOf("CUSTOMER", "SUPPLIER", "OPERATOR").any { it !in hidden }
+    val hasFinanceMenus = listOf("CASHBOX", "ARUS_UANG").any { it !in hidden }
 
     Column(
         modifier = Modifier
@@ -84,27 +222,60 @@ fun ManageHubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Produk & Harga", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile("Kategori Produk", "Kelola kelompok kategori barang", Icons.Filled.Category, onClick = { onOpenProductCatalog("KATEGORI") })
-        MenuHubTile("Data Produk", "Katalog barang, barcode, harga & stok", Icons.Filled.Inventory2, onClick = { onOpenProductCatalog("PRODUK") })
-        MenuHubTile("Data Stok", "Stock opname & penyesuaian jumlah", Icons.Filled.Warehouse, onClick = { onOpenProductCatalog("STOK") })
-        if ("PAKET_DISKON" !in hidden) {
-            MenuHubTile("Paket Diskon", "Promo potongan persen atau nominal", Icons.Filled.LocalOffer, onClick = { onOpenProductCatalog("DISKON") })
-        }
-        if ("LEVEL_HARGA" !in hidden) {
-            MenuHubTile("Level Harga", "Harga grosir, reseller & member", Icons.Filled.PriceChange, onClick = { onOpenProductCatalog("LEVEL_HARGA") })
+        ActiveRoleChipBanner(viewModel = viewModel, activeOperator = activeOp)
+
+        if (!hasProductMenus && !hasContactMenus && !hasFinanceMenus) {
+            EmptyStateCard(
+                icon = Icons.Filled.Lock,
+                title = "Menu Kelola Disembunyikan",
+                description = "Semua menu kelola dinonaktifkan untuk role $activeRole."
+            )
+            return@Column
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        Text("Kontak & User", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile("Data Customer", "Pelanggan, level harga & no. WhatsApp", Icons.Filled.People, onClick = { onOpenContacts("CUSTOMER") })
-        MenuHubTile("Data Supplier", "Pemasok & mitra pengadaan stok", Icons.Filled.Store, onClick = { onOpenContacts("SUPPLIER") })
-        MenuHubTile("Operator (User)", "Petugas kasir, gudang & PIN akses", Icons.Filled.Badge, onClick = { onOpenContacts("OPERATOR") })
+        if (hasProductMenus) {
+            Text("Produk & Harga", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("KATEGORI" !in hidden) {
+                MenuHubTile("Kategori Produk", "Kelola kelompok kategori barang", Icons.Filled.Category, onClick = { onOpenProductCatalog("KATEGORI") })
+            }
+            if ("PRODUK" !in hidden) {
+                MenuHubTile("Data Produk", "Katalog barang, barcode, harga & stok", Icons.Filled.Inventory2, onClick = { onOpenProductCatalog("PRODUK") })
+            }
+            if ("STOK" !in hidden) {
+                MenuHubTile("Data Stok", "Stock opname & penyesuaian jumlah", Icons.Filled.Warehouse, onClick = { onOpenProductCatalog("STOK") })
+            }
+            if ("PAKET_DISKON" !in hidden) {
+                MenuHubTile("Paket Diskon", "Promo potongan persen atau nominal", Icons.Filled.LocalOffer, onClick = { onOpenProductCatalog("DISKON") })
+            }
+            if ("LEVEL_HARGA" !in hidden) {
+                MenuHubTile("Level Harga", "Harga grosir, reseller & member", Icons.Filled.PriceChange, onClick = { onOpenProductCatalog("LEVEL_HARGA") })
+            }
+        }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        Text("Keuangan & Cashbox", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile("Cashbox", "Kelola laci kas tunai, bank & e-wallet", Icons.Filled.AccountBalance, onClick = { onOpenFinance("CASHBOX") })
-        MenuHubTile("Arus Uang", "Mutasi masuk, keluar & pemindahan saldo", Icons.Filled.SwapVert, onClick = { onOpenFinance("ARUS_UANG") })
+        if (hasContactMenus) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("Kontak & User", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("CUSTOMER" !in hidden) {
+                MenuHubTile("Data Customer", "Pelanggan, level harga & no. WhatsApp", Icons.Filled.People, onClick = { onOpenContacts("CUSTOMER") })
+            }
+            if ("SUPPLIER" !in hidden) {
+                MenuHubTile("Data Supplier", "Pemasok & mitra pengadaan stok", Icons.Filled.Store, onClick = { onOpenContacts("SUPPLIER") })
+            }
+            if ("OPERATOR" !in hidden) {
+                MenuHubTile("Operator (User)", "Petugas kasir, gudang & PIN akses", Icons.Filled.Badge, onClick = { onOpenContacts("OPERATOR") })
+            }
+        }
+
+        if (hasFinanceMenus) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("Keuangan & Cashbox", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("CASHBOX" !in hidden) {
+                MenuHubTile("Cashbox", "Kelola laci kas tunai, bank & e-wallet", Icons.Filled.AccountBalance, onClick = { onOpenFinance("CASHBOX") })
+            }
+            if ("ARUS_UANG" !in hidden) {
+                MenuHubTile("Arus Uang", "Mutasi masuk, keluar & pemindahan saldo", Icons.Filled.SwapVert, onClick = { onOpenFinance("ARUS_UANG") })
+            }
+        }
     }
 }
 
@@ -114,8 +285,16 @@ fun ReportsAndSettingsHubScreen(
     onOpenReports: (String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
-    val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val (store, activeOp, hidden) = rememberRoleMenuContext(viewModel)
+    val activeRole = activeOp?.role ?: "OWNER"
+
+    val hasReportMenus = listOf(
+        "LAPORAN_HARIAN",
+        "LAPORAN_BULANAN",
+        "LAPORAN_TAHUNAN",
+        "LAPORAN_SALDO"
+    ).any { it !in hidden }
+    val showSettings = "PENGATURAN" !in hidden
 
     Column(
         modifier = Modifier
@@ -124,19 +303,42 @@ fun ReportsAndSettingsHubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Laporan Umum", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile("Laporan Harian", "Ringkasan penjualan & biaya hari ini", Icons.Filled.Today, onClick = { onOpenReports("HARIAN") })
-        MenuHubTile("Laporan Bulanan", "Performa omzet & pengeluaran bulan ini", Icons.Filled.DateRange, onClick = { onOpenReports("BULANAN") })
-        MenuHubTile("Laporan Tahunan", "Rekapitulasi kinerja toko tahun ini", Icons.Filled.Assessment, onClick = { onOpenReports("TAHUNAN") })
-        MenuHubTile("Laporan Saldo", "Posisi saldo kas, piutang & hutang", Icons.Filled.AccountBalanceWallet, onClick = { onOpenReports("SALDO") })
+        ActiveRoleChipBanner(viewModel = viewModel, activeOperator = activeOp)
 
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("Pengaturan & Cadangan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        MenuHubTile(
-            title = "Semua Pengaturan Toko",
-            subtitle = "${store.storeName} • Printer, Logo, Backup, PIN & Logout",
-            icon = Icons.Filled.Settings,
-            onClick = onOpenSettings
-        )
+        if (!hasReportMenus && !showSettings) {
+            EmptyStateCard(
+                icon = Icons.Filled.Lock,
+                title = "Laporan & Pengaturan Terbatas",
+                description = "Akses laporan dan pengaturan dinonaktifkan untuk role $activeRole."
+            )
+            return@Column
+        }
+
+        if (hasReportMenus) {
+            Text("Laporan Umum", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if ("LAPORAN_HARIAN" !in hidden) {
+                MenuHubTile("Laporan Harian", "Ringkasan penjualan & biaya hari ini", Icons.Filled.Today, onClick = { onOpenReports("HARIAN") })
+            }
+            if ("LAPORAN_BULANAN" !in hidden) {
+                MenuHubTile("Laporan Bulanan", "Performa omzet & pengeluaran bulan ini", Icons.Filled.DateRange, onClick = { onOpenReports("BULANAN") })
+            }
+            if ("LAPORAN_TAHUNAN" !in hidden) {
+                MenuHubTile("Laporan Tahunan", "Rekapitulasi kinerja toko tahun ini", Icons.Filled.Assessment, onClick = { onOpenReports("TAHUNAN") })
+            }
+            if ("LAPORAN_SALDO" !in hidden) {
+                MenuHubTile("Laporan Saldo", "Posisi saldo kas, piutang & hutang", Icons.Filled.AccountBalanceWallet, onClick = { onOpenReports("SALDO") })
+            }
+        }
+
+        if (showSettings) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("Pengaturan & Cadangan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            MenuHubTile(
+                title = "Semua Pengaturan Toko",
+                subtitle = "${store.storeName} • Menu Role, Printer, Perangkat, Backup & Logout",
+                icon = Icons.Filled.Settings,
+                onClick = onOpenSettings
+            )
+        }
     }
 }

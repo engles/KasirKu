@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,11 +52,16 @@ object KasirRoutes {
 fun KasirAppShell(
     viewModel: PosViewModel
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val registerState by viewModel.registerState.collectAsStateWithLifecycle()
     val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+
+    LaunchedEffect(Unit) {
+        viewModel.syncCurrentDevice(context)
+    }
 
     LaunchedEffect(registerState.statusMessage) {
         val msg = registerState.statusMessage

@@ -230,7 +230,7 @@ fun PosRegisterScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Kasir: ${activeOp?.name ?: "Owner"}",
+                                    text = "Kasir: ${activeOp?.name ?: "Owner"} (${activeOp?.role ?: "OWNER"})",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -242,7 +242,7 @@ fun PosRegisterScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (store.queueEnabled) {
+                        if (store.posMode == "RESTO_ANTRIAN" && store.queueEnabled) {
                             AssistChip(
                                 onClick = { viewModel.resetQueueNumber() },
                                 label = {

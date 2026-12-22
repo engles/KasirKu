@@ -32,9 +32,25 @@ data class StoreProfile(
     val pinEnabled: Boolean = false,
     val pinHash: String = "",
     val hiddenMenus: List<String> = emptyList(),
+    val roleHiddenMenus: Map<String, List<String>> = emptyMap(),
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
+    fun hiddenMenusForRole(role: String): Set<String> {
+        val normalizedRole = if (role in AppMenuCatalog.ROLES) role else "OWNER"
+        val roleSpecific = roleHiddenMenus[normalizedRole]
+        val base = if (roleSpecific != null) roleSpecific.toSet() else hiddenMenus.toSet()
+        return if (normalizedRole == "OWNER") base - AppMenuCatalog.KEY_PENGATURAN else base
+    }
+
+    private fun sanitizedRoleHiddenMenus(): Map<String, List<String>> {
+        return AppMenuCatalog.ROLES.associateWith { role ->
+            val list = roleHiddenMenus[role] ?: if (role == "OWNER") hiddenMenus else emptyList()
+            val cleaned = list.distinct().take(40)
+            if (role == "OWNER") cleaned.filterNot { it == AppMenuCatalog.KEY_PENGATURAN } else cleaned
+        }
+    }
+
     fun toCreateMap(uid: String): Map<String, Any> = mapOf(
         "userId" to uid,
         "storeName" to storeName.ifBlank { "KasirKu Store" }.take(120),
@@ -57,7 +73,8 @@ data class StoreProfile(
         "autoPrint" to autoPrint,
         "pinEnabled" to pinEnabled,
         "pinHash" to pinHash.take(128),
-        "hiddenMenus" to hiddenMenus.take(30),
+        "hiddenMenus" to hiddenMenus.take(40),
+        "roleHiddenMenus" to sanitizedRoleHiddenMenus(),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )
@@ -83,8 +100,47 @@ data class StoreProfile(
         "autoPrint" to autoPrint,
         "pinEnabled" to pinEnabled,
         "pinHash" to pinHash.take(128),
-        "hiddenMenus" to hiddenMenus.take(30),
+        "hiddenMenus" to hiddenMenus.take(40),
+        "roleHiddenMenus" to sanitizedRoleHiddenMenus(),
         "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+object AppMenuCatalog {
+    val ROLES = listOf("OWNER", "KASIR", "GUDANG")
+    const val KEY_PENGATURAN = "PENGATURAN"
+
+    val transactionMenus = listOf(
+        "PENJUALAN" to "Penjualan (Kasir)",
+        "RETUR_PENJUALAN" to "Retur Penjualan",
+        "PEMBELIAN" to "Pembelian",
+        "RETUR_PEMBELIAN" to "Retur Pembelian",
+        "PENGELUARAN_UMUM" to "Pengeluaran Umum",
+        "PENGELUARAN_PENGIRIMAN" to "Pengeluaran Pengiriman",
+        "PEMASUKAN_LAIN" to "Pemasukan Lain-lain",
+        "HUTANG" to "Hutang",
+        "PIUTANG" to "Piutang"
+    )
+
+    val manageMenus = listOf(
+        "KATEGORI" to "Kategori Produk",
+        "PRODUK" to "Data Produk",
+        "STOK" to "Data Stok",
+        "PAKET_DISKON" to "Paket Diskon",
+        "LEVEL_HARGA" to "Level Harga",
+        "CUSTOMER" to "Data Customer",
+        "SUPPLIER" to "Data Supplier",
+        "OPERATOR" to "Operator (User)",
+        "CASHBOX" to "Cashbox",
+        "ARUS_UANG" to "Arus Uang"
+    )
+
+    val reportAndSettingsMenus = listOf(
+        "LAPORAN_HARIAN" to "Laporan Harian",
+        "LAPORAN_BULANAN" to "Laporan Bulanan",
+        "LAPORAN_TAHUNAN" to "Laporan Tahunan",
+        "LAPORAN_SALDO" to "Laporan Saldo",
+        KEY_PENGATURAN to "Pengaturan Toko"
     )
 }
 
@@ -541,6 +597,52 @@ data class DebtRecord(
         "referenceInvoice" to referenceInvoice.take(64),
         "epochMillis" to epochMillis.coerceAtLeast(1L),
         "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DeviceInfo(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceName: String = "",
+    val deviceType: String = "Handphone",
+    val manufacturer: String = "",
+    val model: String = "",
+    val osName: String = "Android",
+    val osVersion: String = "",
+    val sdkInt: Long = 1L,
+    val appVersion: String = "1.0",
+    val lastSeenEpochMillis: Long = System.currentTimeMillis(),
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "deviceName" to deviceName.ifBlank { "Perangkat Android" }.take(150),
+        "deviceType" to deviceType.ifBlank { "Handphone" }.take(100),
+        "manufacturer" to manufacturer.take(80),
+        "model" to model.take(100),
+        "osName" to osName.ifBlank { "Android" }.take(40),
+        "osVersion" to osVersion.ifBlank { "Android" }.take(80),
+        "sdkInt" to sdkInt.coerceIn(1L, 200L),
+        "appVersion" to appVersion.take(40),
+        "lastSeenEpochMillis" to lastSeenEpochMillis.coerceAtLeast(1L),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "deviceName" to deviceName.ifBlank { "Perangkat Android" }.take(150),
+        "deviceType" to deviceType.ifBlank { "Handphone" }.take(100),
+        "manufacturer" to manufacturer.take(80),
+        "model" to model.take(100),
+        "osName" to osName.ifBlank { "Android" }.take(40),
+        "osVersion" to osVersion.ifBlank { "Android" }.take(80),
+        "sdkInt" to sdkInt.coerceIn(1L, 200L),
+        "appVersion" to appVersion.take(40),
+        "lastSeenEpochMillis" to lastSeenEpochMillis.coerceAtLeast(1L),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }

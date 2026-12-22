@@ -29,22 +29,28 @@ jobs:
       - name: Decode upload keystore from secrets
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
           if [ -z "$UPLOAD_KEYSTORE_BASE64" ]; then
             echo "Error: Secret UPLOAD_KEYSTORE_BASE64 belum diatur di GitHub Repository Secrets."
             exit 1
           fi
           echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" | grep -E "SHA1:|SHA256:" || true
 
-      - name: Restore google-services.json from secret (optional)
+      - name: Restore google-services.json from secret or root (optional)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
-            if echo "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            else
-              echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              if echo "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+              fi
+            elif [ -f google-services.json ]; then
+              cp google-services.json app/google-services.json
             fi
           fi
 

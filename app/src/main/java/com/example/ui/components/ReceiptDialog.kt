@@ -10,9 +10,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,7 +80,10 @@ fun ReceiptDialog(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("receipt_close_button")
+                    ) {
                         Icon(Icons.Filled.Close, contentDescription = "Tutup Nota")
                     }
                 }
@@ -140,7 +144,7 @@ fun ReceiptDialog(
                             )
                         }
 
-                        if (transaction.queueNumber.isNotBlank()) {
+                        if (ReceiptSharePrinterHelper.shouldShowQueueNumber(transaction, storeProfile)) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -251,7 +255,7 @@ fun ReceiptDialog(
                 OutlinedTextField(
                     value = targetPhone,
                     onValueChange = { targetPhone = it },
-                    label = { Text("No. WhatsApp / SMS Pelanggan (Opsional)") },
+                    label = { Text("No. WhatsApp Pelanggan (Opsional)") },
                     placeholder = { Text("08123456789") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -280,7 +284,7 @@ fun ReceiptDialog(
                             }
                         },
                         enabled = !isPrinting,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("receipt_print_button")
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -289,14 +293,14 @@ fun ReceiptDialog(
 
                     OutlinedButton(
                         onClick = {
-                            val text = ReceiptSharePrinterHelper.buildReceiptText(transaction, storeProfile)
-                            ReceiptSharePrinterHelper.sharePlainText(context, text)
+                            ReceiptSharePrinterHelper.shareReceiptAsPdf(context, transaction, storeProfile)
+                                .onFailure { onStatusMessage("Gagal membuat nota PDF: ${it.localizedMessage}") }
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("receipt_share_pdf_button")
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Bagikan")
+                        Text("Bagikan PDF")
                     }
                 }
 
@@ -310,7 +314,7 @@ fun ReceiptDialog(
                             val text = ReceiptSharePrinterHelper.buildReceiptText(transaction, storeProfile)
                             ReceiptSharePrinterHelper.sendReceiptViaWhatsApp(context, targetPhone, text)
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("receipt_whatsapp_button")
                     ) {
                         Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -319,14 +323,14 @@ fun ReceiptDialog(
 
                     FilledTonalButton(
                         onClick = {
-                            val text = ReceiptSharePrinterHelper.buildReceiptText(transaction, storeProfile)
-                            ReceiptSharePrinterHelper.sendReceiptViaSms(context, targetPhone, text)
+                            ReceiptSharePrinterHelper.shareReceiptAsImage(context, transaction, storeProfile)
+                                .onFailure { onStatusMessage("Gagal membuat nota gambar: ${it.localizedMessage}") }
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("receipt_share_image_button")
                     ) {
-                        Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Kirim SMS")
+                        Text("Nota Gambar")
                     }
                 }
             }

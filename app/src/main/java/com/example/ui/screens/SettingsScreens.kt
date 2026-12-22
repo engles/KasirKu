@@ -35,6 +35,8 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.model.AppMenuCatalog
+import com.example.data.model.DeviceInfo
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionLineItem
@@ -43,8 +45,10 @@ import com.example.ui.components.KasirTopBar
 import com.example.ui.components.SignaturePadDialog
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DeviceInfoHelper
 import com.example.util.PairedPrinterDevice
 import com.example.util.ReceiptSharePrinterHelper
+import com.example.util.formatDateTime
 import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.launch
 
@@ -57,7 +61,10 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val devicesState by viewModel.devicesState.collectAsStateWithLifecycle()
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val devices = (devicesState as? UiState.Success)?.data.orEmpty()
+    val currentDeviceSnapshot = remember(context) { DeviceInfoHelper.collectDeviceInfo(context) }
 
     var showStoreDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
@@ -65,6 +72,7 @@ fun SettingsScreen(
     var showPrinterDialog by remember { mutableStateOf(false) }
     var showModeDialog by remember { mutableStateOf(false) }
     var showMenuDialog by remember { mutableStateOf(false) }
+    var showDevicesDialog by remember { mutableStateOf(false) }
     var showLocationDialog by remember { mutableStateOf(false) }
     var showSignatureDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
@@ -172,10 +180,28 @@ fun SettingsScreen(
         MenuVisibilityDialog(
             store = store,
             onDismiss = { showMenuDialog = false },
-            onSave = { hidden ->
+            onSave = { roleMap ->
                 showMenuDialog = false
-                viewModel.saveStoreProfile(store.copy(hiddenMenus = hidden))
+                viewModel.saveStoreProfile(
+                    store.copy(
+                        hiddenMenus = roleMap["OWNER"].orEmpty(),
+                        roleHiddenMenus = roleMap
+                    )
+                )
             }
+        )
+    }
+
+    if (showDevicesDialog) {
+        RegisteredDevicesDialog(
+            devices = devices,
+            currentDevice = currentDeviceSnapshot,
+            onSyncNow = {
+                viewModel.syncCurrentDevice(context)
+                viewModel.showMessage("Informasi perangkat diperbarui ke Firebase")
+            },
+            onDeleteDevice = { id -> viewModel.deleteDevice(id) },
+            onDismiss = { showDevicesDialog = false }
         )
     }
 
@@ -221,7 +247,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("KasirKu POS v1.0", fontWeight = FontWeight.SemiBold)
-                    Text("Aplikasi kasir lengkap dengan barcode scanner kamera & HID, printer thermal Bluetooth ESC/POS, nomor antrian, dan kirim nota WhatsApp/SMS.")
+                    Text("Aplikasi kasir lengkap dengan barcode scanner kamera & HID, printer thermal Bluetooth ESC/POS, mode Kasir Cepat / Resto & Antrian, serta berbagi nota WhatsApp, PDF & Gambar.")
                 }
             },
             confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("Tutup") } }
@@ -330,12 +356,22 @@ fun SettingsScreen(
                 "Pengaturan Printer",
                 store.printerName.ifBlank { "Bluetooth Thermal 58mm / 80mm" }
             ) { showPrinterDialog = true }
+            val modeLabel = if (store.posMode == "RETAIL") "Kasir Cepat" else "Resto & Antrian"
             SettingsRowItem(
                 Icons.Filled.Tune,
                 "Pengaturan Mode",
-                "Mode ${store.posMode} • Tema ${store.themeMode}"
+                "Mode $modeLabel • Tema ${store.themeMode}"
             ) { showModeDialog = true }
-            SettingsRowItem(Icons.Filled.DashboardCustomize, "Pengaturan Menu", "Atur menu yang tampil di beranda") { showMenuDialog = true }
+            SettingsRowItem(
+                Icons.Filled.DashboardCustomize,
+                "Pengaturan Menu (Per Role)",
+                "Atur hak akses menu untuk Owner, Kasir & Gudang"
+            ) { showMenuDialog = true }
+            SettingsRowItem(
+                Icons.Filled.Devices,
+                "Informasi Perangkat",
+                "${currentDeviceSnapshot.deviceType} • ${currentDeviceSnapshot.osVersion} (${devices.size} tersimpan)"
+            ) { showDevicesDialog = true }
             SettingsRowItem(
                 Icons.Filled.Lock,
                 "Pengaturan Password",
@@ -700,11 +736,41 @@ private fun ModeSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Pengaturan Mode & Antrian", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Mode Kasir", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = posMode == "RETAIL", onClick = { posMode = "RETAIL" }, label = { Text("Retail Cepat") })
-                    FilterChip(selected = posMode == "RESTO_ANTRIAN", onClick = { posMode = "RESTO_ANTRIAN" }, label = { Text("Resto & Antrian") })
+                    FilterChip(
+                        selected = posMode == "RETAIL",
+                        onClick = { posMode = "RETAIL" },
+                        label = { Text("Kasir Cepat") },
+                        modifier = Modifier.testTag("mode_chip_kasir_cepat")
+                    )
+                    FilterChip(
+                        selected = posMode == "RESTO_ANTRIAN",
+                        onClick = {
+                            posMode = "RESTO_ANTRIAN"
+                            queueEnabled = true
+                        },
+                        label = { Text("Resto & Antrian") },
+                        modifier = Modifier.testTag("mode_chip_resto_antrian")
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                ) {
+                    Text(
+                        text = if (posMode == "RETAIL") {
+                            "Mode Kasir Cepat: Nomor antrian tidak akan ditampilkan pada nota transaksi."
+                        } else {
+                            "Mode Resto & Antrian: Nomor antrian otomatis dibuat dan ditampilkan pada nota."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
                 }
                 Text("Tema Tampilan", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -712,25 +778,38 @@ private fun ModeSettingsDialog(
                     FilterChip(selected = themeMode == "LIGHT", onClick = { themeMode = "LIGHT" }, label = { Text("Terang") })
                     FilterChip(selected = themeMode == "DARK", onClick = { themeMode = "DARK" }, label = { Text("Gelap") })
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Nomor Antrian Otomatis")
-                    Switch(checked = queueEnabled, onCheckedChange = { queueEnabled = it })
-                }
-                OutlinedTextField(
-                    value = queuePrefix,
-                    onValueChange = { queuePrefix = it.take(5) },
-                    label = { Text("Prefix Antrian (cth: A)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(onClick = onResetQueue, modifier = Modifier.fillMaxWidth()) {
-                    Text("Reset Antrian ke 001")
+                if (posMode == "RESTO_ANTRIAN") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Nomor Antrian Otomatis")
+                        Switch(checked = queueEnabled, onCheckedChange = { queueEnabled = it })
+                    }
+                    OutlinedTextField(
+                        value = queuePrefix,
+                        onValueChange = { queuePrefix = it.take(5) },
+                        label = { Text("Prefix Antrian (cth: A)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(onClick = onResetQueue, modifier = Modifier.fillMaxWidth()) {
+                        Text("Reset Antrian ke 001")
+                    }
                 }
             }
         },
         confirmButton = {
             Button(onClick = {
-                onSave(store.copy(posMode = posMode, themeMode = themeMode, queueEnabled = queueEnabled, queuePrefix = queuePrefix.ifBlank { "A" }))
+                onSave(
+                    store.copy(
+                        posMode = posMode,
+                        themeMode = themeMode,
+                        queueEnabled = if (posMode == "RESTO_ANTRIAN") queueEnabled else store.queueEnabled,
+                        queuePrefix = queuePrefix.ifBlank { "A" }
+                    )
+                )
             }) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
@@ -741,49 +820,208 @@ private fun ModeSettingsDialog(
 private fun MenuVisibilityDialog(
     store: StoreProfile,
     onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit
+    onSave: (Map<String, List<String>>) -> Unit
 ) {
-    val allMenus = listOf(
-        "RETUR_PENJUALAN" to "Retur Penjualan",
-        "PEMBELIAN" to "Pembelian",
-        "RETUR_PEMBELIAN" to "Retur Pembelian",
-        "PENGELUARAN_UMUM" to "Pengeluaran Umum",
-        "PENGELUARAN_PENGIRIMAN" to "Pengeluaran Pengiriman",
-        "PEMASUKAN_LAIN" to "Pemasukan Lain-lain",
-        "HUTANG" to "Hutang",
-        "PIUTANG" to "Piutang",
-        "PAKET_DISKON" to "Paket Diskon",
-        "LEVEL_HARGA" to "Level Harga"
-    )
-    val hiddenSet = remember { mutableStateListOf<String>().apply { addAll(store.hiddenMenus) } }
+    var selectedRole by remember { mutableStateOf("OWNER") }
+    val roleHiddenMap = remember {
+        mutableStateMapOf<String, List<String>>().apply {
+            AppMenuCatalog.ROLES.forEach { role ->
+                put(role, store.hiddenMenusForRole(role).toList())
+            }
+        }
+    }
+
+    val currentHidden = roleHiddenMap[selectedRole].orEmpty()
+
+    fun setMenuVisible(key: String, visible: Boolean) {
+        if (selectedRole == "OWNER" && key == AppMenuCatalog.KEY_PENGATURAN) return
+        val updated = currentHidden.toMutableList()
+        if (visible) {
+            updated.remove(key)
+        } else if (key !in updated) {
+            updated.add(key)
+        }
+        roleHiddenMap[selectedRole] = updated
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pengaturan Menu Tampil") },
+        title = { Text("Pengaturan Menu per Role", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                allMenus.forEach { (key, label) ->
-                    val isVisible = key !in hiddenSet
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(label)
-                        Switch(
-                            checked = isVisible,
-                            onCheckedChange = { checked ->
-                                if (checked) hiddenSet.remove(key) else if (key !in hiddenSet) hiddenSet.add(key)
-                            }
+                Text("Pilih Role User:", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppMenuCatalog.ROLES.forEach { role ->
+                        FilterChip(
+                            selected = selectedRole == role,
+                            onClick = { selectedRole = role },
+                            label = { Text(role) },
+                            modifier = Modifier.testTag("menu_role_${role.lowercase()}")
                         )
                     }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                MenuRoleSection(
+                    title = "Menu Transaksi",
+                    items = AppMenuCatalog.transactionMenus,
+                    selectedRole = selectedRole,
+                    hiddenKeys = currentHidden,
+                    onToggle = ::setMenuVisible
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                MenuRoleSection(
+                    title = "Menu Kelola",
+                    items = AppMenuCatalog.manageMenus,
+                    selectedRole = selectedRole,
+                    hiddenKeys = currentHidden,
+                    onToggle = ::setMenuVisible
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                MenuRoleSection(
+                    title = "Menu Laporan & Pengaturan",
+                    items = AppMenuCatalog.reportAndSettingsMenus,
+                    selectedRole = selectedRole,
+                    hiddenKeys = currentHidden,
+                    onToggle = ::setMenuVisible
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val result = AppMenuCatalog.ROLES.associateWith { r ->
+                        roleHiddenMap[r].orEmpty().distinct()
+                    }
+                    onSave(result)
+                },
+                modifier = Modifier.testTag("save_role_menus_button")
+            ) { Text("Simpan") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+    )
+}
+
+@Composable
+private fun MenuRoleSection(
+    title: String,
+    items: List<Pair<String, String>>,
+    selectedRole: String,
+    hiddenKeys: List<String>,
+    onToggle: (String, Boolean) -> Unit
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold
+    )
+    items.forEach { (key, label) ->
+        val lockedForOwner = selectedRole == "OWNER" && key == AppMenuCatalog.KEY_PENGATURAN
+        val isVisible = lockedForOwner || (key !in hiddenKeys)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+                if (lockedForOwner) {
+                    Text(
+                        "Wajib aktif untuk Owner",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Switch(
+                checked = isVisible,
+                enabled = !lockedForOwner,
+                onCheckedChange = { checked -> onToggle(key, checked) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RegisteredDevicesDialog(
+    devices: List<DeviceInfo>,
+    currentDevice: DeviceInfo,
+    onSyncNow: () -> Unit,
+    onDeleteDevice: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Perangkat Terdaftar (Firebase)", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text("Perangkat Saat Ini", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("${currentDevice.deviceName} (${currentDevice.deviceType})", style = MaterialTheme.typography.bodyMedium)
+                        Text("OS: ${currentDevice.osVersion}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                if (devices.isEmpty()) {
+                    Text(
+                        "Belum ada perangkat tercatat di database. Tekan Sinkronkan Sekarang.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    devices.forEach { dev ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(dev.deviceName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    Text("Jenis: ${dev.deviceType}", style = MaterialTheme.typography.bodySmall)
+                                    Text("OS: ${dev.osVersion}", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "Aktif: ${formatDateTime(dev.lastSeenEpochMillis)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { if (dev.id.isNotBlank()) onDeleteDevice(dev.id) }) {
+                                    Icon(
+                                        Icons.Filled.DeleteOutline,
+                                        contentDescription = "Hapus perangkat",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onSyncNow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sinkronkan Perangkat Ini")
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(hiddenSet.toList()) }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
     )
 }
 

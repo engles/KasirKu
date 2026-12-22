@@ -1,10 +1,12 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.*
 import com.example.data.repository.PosRepository
+import com.example.util.DeviceInfoHelper
 import com.example.util.formatQueueCode
 import com.example.util.generateInvoiceNumber
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -92,6 +94,9 @@ class PosViewModel(
 
     val debtsState: StateFlow<UiState<List<DebtRecord>>> =
         repository.observeDebts(currentUserId).toUiState("Hutang Piutang")
+
+    val devicesState: StateFlow<UiState<List<DeviceInfo>>> =
+        repository.observeDevices(currentUserId).toUiState("Perangkat")
 
     init {
         viewModelScope.launch {
@@ -283,7 +288,7 @@ class PosViewModel(
             ?: operators.firstOrNull { it.active }
 
         val totals = calculateCartTotals(state, store)
-        val queueStr = if (store.queueEnabled) {
+        val queueStr = if (store.posMode == "RESTO_ANTRIAN" && store.queueEnabled) {
             formatQueueCode(store.queuePrefix, store.nextQueueNumber)
         } else ""
 
@@ -411,6 +416,18 @@ class PosViewModel(
 
     fun resetQueueNumber() = launchMutation("Nomor antrian direset ke 001") {
         repository.resetQueueNumber()
+    }
+
+    fun syncCurrentDevice(context: Context) {
+        viewModelScope.launch {
+            val deviceId = DeviceInfoHelper.getOrCreateDeviceId(context)
+            val info = DeviceInfoHelper.collectDeviceInfo(context)
+            repository.upsertDeviceInfo(deviceId, info)
+        }
+    }
+
+    fun deleteDevice(deviceId: String) = launchMutation("Perangkat dihapus") {
+        repository.deleteDeviceInfo(deviceId)
     }
 
     fun saveCategory(category: Category) = launchMutation("Kategori tersimpan") {
