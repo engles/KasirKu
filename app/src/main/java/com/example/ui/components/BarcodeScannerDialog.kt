@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -14,11 +15,14 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -109,9 +115,13 @@ fun BarcodeScannerDialog(
                         val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
                         val barcodeScanner = remember { BarcodeScanning.getClient() }
                         var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+                        var boundCamera by remember { mutableStateOf<Camera?>(null) }
+                        var hasFlashUnit by remember { mutableStateOf(false) }
+                        var isTorchOn by remember { mutableStateOf(false) }
 
                         DisposableEffect(Unit) {
                             onDispose {
+                                runCatching { boundCamera?.cameraControl?.enableTorch(false) }
                                 runCatching { boundCameraProvider?.unbindAll() }
                                 barcodeScanner.close()
                                 cameraExecutor.shutdown()
@@ -159,12 +169,14 @@ fun BarcodeScannerDialog(
                                             }
                                         }
                                         cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
+                                        val cam = cameraProvider.bindToLifecycle(
                                             lifecycleOwner,
                                             CameraSelector.DEFAULT_BACK_CAMERA,
                                             preview,
                                             analysis
                                         )
+                                        boundCamera = cam
+                                        hasFlashUnit = cam.cameraInfo.hasFlashUnit()
                                     } catch (e: Exception) {
                                         Log.w("BarcodeScanner", "Camera preview unavailable: ${e.message}")
                                     }
@@ -176,6 +188,41 @@ fun BarcodeScannerDialog(
                                 .clip(RoundedCornerShape(16.dp))
                                 .clipToBounds()
                         )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isTorchOn) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.Black.copy(alpha = 0.55f)
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val cam = boundCamera
+                                    if (cam != null && hasFlashUnit) {
+                                        val next = !isTorchOn
+                                        isTorchOn = next
+                                        runCatching { cam.cameraControl.enableTorch(next) }
+                                    }
+                                },
+                                enabled = hasFlashUnit,
+                                modifier = Modifier.testTag("scanner_flash_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTorchOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                                    contentDescription = if (isTorchOn) "Matikan Flash" else "Nyalakan Flash",
+                                    tint = if (isTorchOn) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        Color.White.copy(alpha = if (hasFlashUnit) 1f else 0.45f)
+                                    }
+                                )
+                            }
+                        }
                     }
                 } else {
                     Surface(

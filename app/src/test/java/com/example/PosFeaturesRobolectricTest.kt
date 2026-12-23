@@ -4,11 +4,14 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppMenuCatalog
+import com.example.data.model.CashFlow
+import com.example.data.model.Cashbox
 import com.example.data.model.Operator
 import com.example.data.model.Product
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionLineItem
+import com.example.util.CashFlowPdfHelper
 import com.example.util.DailySalesPdfHelper
 import com.example.util.DeviceInfoHelper
 import com.example.util.PinSecurityHelper
@@ -434,5 +437,125 @@ class PosFeaturesRobolectricTest {
         assertEquals(5L, todayStats[0].totalQuantity)
         assertEquals(2, todayStats[0].transactionCount)
         assertEquals(50000.0, todayStats[0].estimatedProfit, 0.01)
+    }
+
+    @Test
+    fun `cash flow accounting report splits debit credit computes running balance and renders A4 bitmaps`() {
+        val now = System.currentTimeMillis()
+        val lastYear = now - 400L * 86_400_000L
+
+        val boxCash = Cashbox(id = "box_cash", name = "Kas Laci", boxType = "TUNAI", balance = 1_300_000.0)
+        val boxBank = Cashbox(id = "box_bank", name = "BCA", boxType = "BANK", balance = 500_000.0)
+
+        val flows = listOf(
+            CashFlow(
+                id = "f1",
+                cashboxId = "box_cash",
+                cashboxName = "Kas Laci",
+                flowType = "IN",
+                category = "Penjualan",
+                amount = 400_000.0,
+                note = "Penjualan pagi",
+                referenceId = "INV-101",
+                epochMillis = now - 3000L
+            ),
+            CashFlow(
+                id = "f2",
+                cashboxId = "box_cash",
+                cashboxName = "Kas Laci",
+                flowType = "OUT",
+                category = "Belanja Stok",
+                amount = 150_000.0,
+                note = "Beli gula",
+                referenceId = "PO-201",
+                epochMillis = now - 2000L
+            ),
+            CashFlow(
+                id = "f3",
+                cashboxId = "box_bank",
+                cashboxName = "BCA",
+                flowType = "TRANSFER_IN",
+                category = "Setoran",
+                amount = 200_000.0,
+                note = "Transfer dari laci",
+                referenceId = "TRF-01",
+                epochMillis = now - 1000L
+            ),
+            CashFlow(
+                id = "f4",
+                cashboxId = "box_cash",
+                cashboxName = "Kas Laci",
+                flowType = "TRANSFER_OUT",
+                category = "Setoran",
+                amount = 200_000.0,
+                note = "Transfer ke BCA",
+                referenceId = "TRF-01",
+                epochMillis = now - 1000L
+            ),
+            CashFlow(
+                id = "f_old",
+                cashboxId = "box_cash",
+                cashboxName = "Kas Laci",
+                flowType = "IN",
+                category = "Tahun Lalu",
+                amount = 900_000.0,
+                epochMillis = lastYear
+            )
+        )
+
+        val summary = CashFlowPdfHelper.summarizeCashFlow(
+            flows = flows,
+            cashboxes = listOf(boxCash, boxBank),
+            period = "HARIAN",
+            cashboxId = "ALL",
+            nowMillis = now
+        )
+        assertEquals(4, summary.rows.size)
+        assertEquals(600_000.0, summary.totalDebit, 0.01)
+        assertEquals(350_000.0, summary.totalCredit, 0.01)
+        assertEquals(250_000.0, summary.netChange, 0.01)
+        assertEquals(1_800_000.0, summary.closingBalance, 0.01)
+        assertEquals(1_550_000.0, summary.openingBalance, 0.01)
+        assertEquals(1_950_000.0, summary.rows[0].runningBalance, 0.01)
+        assertEquals(1_800_000.0, summary.rows[1].runningBalance, 0.01)
+        assertEquals(1_800_000.0, summary.rows.last().runningBalance, 0.01)
+
+        val cashOnly = CashFlowPdfHelper.summarizeCashFlow(
+            flows = flows,
+            cashboxes = listOf(boxCash, boxBank),
+            period = "HARIAN",
+            cashboxId = "box_cash",
+            nowMillis = now
+        )
+        assertEquals(3, cashOnly.rows.size)
+        assertEquals(400_000.0, cashOnly.totalDebit, 0.01)
+        assertEquals(350_000.0, cashOnly.totalCredit, 0.01)
+        assertEquals(1_300_000.0, cashOnly.closingBalance, 0.01)
+        assertEquals(1_250_000.0, cashOnly.openingBalance, 0.01)
+
+        val store = StoreProfile(storeName = "KasirKu Accounting")
+        val csv = CashFlowPdfHelper.buildCashFlowCsv(summary, store)
+        assertTrue(csv.contains("Debet,Kredit,Saldo"))
+        assertTrue(csv.contains("Penjualan pagi"))
+
+        val singleBitmaps = CashFlowPdfHelper.renderCashFlowA4PreviewBitmaps(summary, store, scale = 1.0f)
+        assertEquals(1, singleBitmaps.size)
+        assertEquals(CashFlowPdfHelper.A4_WIDTH_PT, singleBitmaps.first().width)
+        assertEquals(CashFlowPdfHelper.A4_HEIGHT_PT, singleBitmaps.first().height)
+
+        val manyFlows = (1..24).map { idx ->
+            CashFlow(
+                id = "m_$idx",
+                cashboxId = "box_cash",
+                cashboxName = "Kas Laci",
+                flowType = if (idx % 2 == 0) "OUT" else "IN",
+                category = "Mutasi $idx",
+                amount = 10_000.0 * idx,
+                epochMillis = now - (30 - idx) * 1000L
+            )
+        }
+        val multiSummary = CashFlowPdfHelper.summarizeCashFlow(manyFlows, listOf(boxCash), "HARIAN", "ALL", now)
+        val multiBitmaps = CashFlowPdfHelper.renderCashFlowA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
+        assertEquals(2, multiBitmaps.size)
     }
 }

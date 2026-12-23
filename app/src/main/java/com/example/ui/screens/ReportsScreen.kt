@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
+import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -62,19 +66,24 @@ fun ReportsScreen(
     val prodTxState by viewModel.productTransactionsState.collectAsStateWithLifecycle()
     val finTxState by viewModel.financialTransactionsState.collectAsStateWithLifecycle()
     val cashboxesState by viewModel.cashboxesState.collectAsStateWithLifecycle()
+    val cashFlowsState by viewModel.cashFlowsState.collectAsStateWithLifecycle()
     val debtsState by viewModel.debtsState.collectAsStateWithLifecycle()
 
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
     val prodTxs = (prodTxState as? UiState.Success)?.data.orEmpty()
     val finTxs = (finTxState as? UiState.Success)?.data.orEmpty()
     val cashboxes = (cashboxesState as? UiState.Success)?.data.orEmpty()
+    val cashFlows = (cashFlowsState as? UiState.Success)?.data.orEmpty()
     val debts = (debtsState as? UiState.Success)?.data.orEmpty()
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var bestSellerPeriod by remember { mutableStateOf("SEMUA") }
     var dailyDetailMode by remember { mutableStateOf("SEMUA") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var cashFlowPeriod by remember { mutableStateOf("BULANAN") }
+    var selectedCashboxId by remember { mutableStateOf("ALL") }
     var showA4Preview by remember { mutableStateOf(false) }
+    var showCashFlowA4Preview by remember { mutableStateOf(false) }
     var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
 
     val nowCal = remember { Calendar.getInstance() }
@@ -89,6 +98,14 @@ fun ReportsScreen(
     }
     val bestSellers = remember(prodTxs, bestSellerPeriod) {
         DailySalesPdfHelper.summarizeBestSellingProducts(prodTxs, bestSellerPeriod)
+    }
+    val cashFlowSummary = remember(cashFlows, cashboxes, cashFlowPeriod, selectedCashboxId) {
+        CashFlowPdfHelper.summarizeCashFlow(
+            flows = cashFlows,
+            cashboxes = cashboxes,
+            period = cashFlowPeriod,
+            cashboxId = selectedCashboxId
+        )
     }
 
     val filteredProd = remember(prodTxs, activeTab) {
@@ -144,16 +161,34 @@ fun ReportsScreen(
         )
     }
 
+    if (showCashFlowA4Preview) {
+        CashFlowA4PreviewDialog(
+            summary = cashFlowSummary,
+            store = store,
+            onDismiss = { showCashFlowA4Preview = false },
+            onPrintA4 = {
+                CashFlowPdfHelper.printCashFlowA4Pdf(context, cashFlowSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+            },
+            onSharePdfA4 = {
+                CashFlowPdfHelper.shareCashFlowA4Pdf(context, cashFlowSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+            }
+        )
+    }
+
     Scaffold(
         topBar = {
             KasirTopBar(
                 title = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
+                    "ARUS_KAS" -> "Laporan Arus Kas (PDF)"
                     "PRODUK_TERLARIS" -> "Item Paling Sering Terjual"
                     else -> "Laporan Umum"
                 },
                 subtitle = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
+                    "ARUS_KAS" -> "${cashFlowSummary.periodLabel} • Debet, Kredit & Saldo"
                     "PRODUK_TERLARIS" -> "Peringkat item berdasarkan jumlah & frekuensi terjual"
                     else -> "Penjualan, Harian, Bulanan, Tahunan & Saldo"
                 },
@@ -166,10 +201,18 @@ fun ReportsScreen(
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = "Preview PDF A4")
                         }
+                    } else if (activeTab == "ARUS_KAS") {
+                        IconButton(
+                            onClick = { showCashFlowA4Preview = true },
+                            modifier = Modifier.testTag("top_bar_cashflow_preview_a4")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Preview PDF Arus Kas A4")
+                        }
                     }
                     IconButton(
                         onClick = {
                             val csv = when (activeTab) {
+                                "ARUS_KAS" -> CashFlowPdfHelper.buildCashFlowCsv(cashFlowSummary, store)
                                 "PENJUALAN_HARIAN" -> buildString {
                                     appendLine("LAPORAN PENJUALAN HARIAN - ${store.storeName}")
                                     appendLine("Tanggal,${formatDateOnly(selectedDateMillis)}")
@@ -249,6 +292,7 @@ fun ReportsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
+                    "ARUS_KAS" to "Arus Kas (PDF)",
                     "PENJUALAN_HARIAN" to "Penjualan Harian",
                     "PRODUK_TERLARIS" to "Produk Terlaris",
                     "HARIAN" to "Laporan Harian",
@@ -732,6 +776,225 @@ fun ReportsScreen(
                         }
                     }
                 }
+            } else if (activeTab == "ARUS_KAS") {
+                // Period filter chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "HARIAN" to "Hari Ini",
+                        "BULANAN" to "Bulan Ini",
+                        "TAHUNAN" to "Tahun Ini",
+                        "SEMUA" to "Semua"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = cashFlowPeriod == key,
+                            onClick = { cashFlowPeriod = key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("cashflow_period_${key.lowercase()}")
+                        )
+                    }
+                }
+
+                // Cashbox filter chips
+                if (cashboxes.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCashboxId == "ALL",
+                            onClick = { selectedCashboxId = "ALL" },
+                            label = { Text("Semua Cashbox") },
+                            modifier = Modifier.testTag("cashflow_box_all")
+                        )
+                        cashboxes.forEach { box ->
+                            FilterChip(
+                                selected = selectedCashboxId == box.id,
+                                onClick = { selectedCashboxId = box.id },
+                                label = { Text(box.name) },
+                                modifier = Modifier.testTag("cashflow_box_${box.id}")
+                            )
+                        }
+                    }
+                }
+
+                // Preview A4 & Print A4 buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showCashFlowA4Preview = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("cashflow_preview_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview A4")
+                    }
+                    Button(
+                        onClick = {
+                            CashFlowPdfHelper.printCashFlowA4Pdf(context, cashFlowSummary, store)
+                                .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("cashflow_print_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Print PDF A4")
+                    }
+                }
+
+                // Accounting summary cards
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Total Debet (Masuk)",
+                        value = formatRupiah(cashFlowSummary.totalDebit),
+                        accentColor = ProfitGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Total Kredit (Keluar)",
+                        value = formatRupiah(cashFlowSummary.totalCredit),
+                        accentColor = LossRed,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Saldo Awal",
+                        value = formatRupiah(cashFlowSummary.openingBalance),
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Saldo Akhir",
+                        value = formatRupiah(cashFlowSummary.closingBalance),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = "Jurnal Arus Kas (Debet / Kredit)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (cashFlowSummary.rows.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.AccountBalance,
+                        title = "Belum Ada Mutasi Arus Kas",
+                        description = "Belum ada transaksi arus kas pada periode ${cashFlowSummary.periodLabel}."
+                    )
+                } else {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            // Header Row
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Tanggal", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                Text("Keterangan", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(175.dp))
+                                Text("Debet", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text("Kredit", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text("Saldo", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(104.dp))
+                            }
+
+                            // Saldo Awal Row
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Awal", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                Text("Saldo Awal (${cashFlowSummary.cashboxFilterName})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(175.dp))
+                                Text("-", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text("-", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text(formatRupiah(cashFlowSummary.openingBalance), style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(104.dp))
+                            }
+                            HorizontalDivider()
+
+                            // Ledger Rows
+                            cashFlowSummary.rows.forEachIndexed { idx, row ->
+                                val bgColor = if (idx % 2 == 1) {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .background(bgColor)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.width(86.dp)) {
+                                        Text(formatDateOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall)
+                                        Text(formatTimeOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Column(modifier = Modifier.width(175.dp).padding(end = 8.dp)) {
+                                        Text(row.description, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("${row.cashboxName} • ${row.reference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        text = if (row.debit > 0.0) formatRupiah(row.debit) else "-",
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        color = if (row.debit > 0.0) ProfitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(96.dp)
+                                    )
+                                    Text(
+                                        text = if (row.credit > 0.0) formatRupiah(row.credit) else "-",
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        color = if (row.credit > 0.0) LossRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(96.dp)
+                                    )
+                                    Text(
+                                        text = formatRupiah(row.runningBalance),
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(104.dp)
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            }
+
+                            // Totals Footer Row
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("TOTAL", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                Text("Mutasi & Saldo Akhir", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(175.dp))
+                                Text(formatRupiah(cashFlowSummary.totalDebit), style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = ProfitGreen, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text(formatRupiah(cashFlowSummary.totalCredit), style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = LossRed, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
+                                Text(formatRupiah(cashFlowSummary.closingBalance), style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(104.dp))
+                            }
+                        }
+                    }
+                }
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMetricCard(
@@ -870,7 +1133,52 @@ fun ReportsScreen(
                 }
             }
 
-            if (activeTab != "PENJUALAN_HARIAN") {
+            if (activeTab == "PENJUALAN_HARIAN") {
+                OutlinedButton(
+                    onClick = {
+                        DailySalesPdfHelper.shareDailySalesA4Pdf(context, dailySalesSummary, store)
+                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("daily_sales_share_a4_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bagikan File PDF A4")
+                }
+            } else if (activeTab == "ARUS_KAS") {
+                OutlinedButton(
+                    onClick = {
+                        CashFlowPdfHelper.shareCashFlowA4Pdf(context, cashFlowSummary, store)
+                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("cashflow_share_a4_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bagikan File PDF A4")
+                }
+                Button(
+                    onClick = {
+                        val csv = CashFlowPdfHelper.buildCashFlowCsv(cashFlowSummary, store)
+                        ReceiptSharePrinterHelper.shareCacheFile(
+                            context = context,
+                            subFolder = "reports",
+                            fileName = "laporan_arus_kas_${cashFlowPeriod.lowercase()}.csv",
+                            mimeType = "text/csv",
+                            content = csv,
+                            chooserTitle = "Ekspor Laporan Arus Kas (CSV)"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("cashflow_export_csv_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ekspor Arus Kas (CSV)")
+                }
+            } else {
                 Button(
                     onClick = {
                         val csv = if (activeTab == "PRODUK_TERLARIS") {
@@ -905,19 +1213,6 @@ fun ReportsScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Upload / Ekspor Laporan (CSV)")
                 }
-            } else {
-                OutlinedButton(
-                    onClick = {
-                        DailySalesPdfHelper.shareDailySalesA4Pdf(context, dailySalesSummary, store)
-                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("daily_sales_share_a4_button"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Bagikan File PDF A4")
-                }
             }
         }
     }
@@ -934,7 +1229,49 @@ private fun DailySalesA4PreviewDialog(
     val pageBitmaps = remember(summary, store) {
         DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(summary, store, scale = 1.5f)
     }
+    A4PdfPreviewDialog(
+        title = "Preview PDF A4",
+        pageBitmaps = pageBitmaps,
+        shareTestTag = "a4_preview_share_button",
+        printTestTag = "a4_preview_print_button",
+        onDismiss = onDismiss,
+        onPrintA4 = onPrintA4,
+        onSharePdfA4 = onSharePdfA4
+    )
+}
 
+@Composable
+private fun CashFlowA4PreviewDialog(
+    summary: CashFlowReportSummary,
+    store: StoreProfile,
+    onDismiss: () -> Unit,
+    onPrintA4: () -> Unit,
+    onSharePdfA4: () -> Unit
+) {
+    val pageBitmaps = remember(summary, store) {
+        CashFlowPdfHelper.renderCashFlowA4PreviewBitmaps(summary, store, scale = 1.5f)
+    }
+    A4PdfPreviewDialog(
+        title = "Preview Arus Kas A4",
+        pageBitmaps = pageBitmaps,
+        shareTestTag = "cashflow_a4_preview_share_button",
+        printTestTag = "cashflow_a4_preview_print_button",
+        onDismiss = onDismiss,
+        onPrintA4 = onPrintA4,
+        onSharePdfA4 = onSharePdfA4
+    )
+}
+
+@Composable
+private fun A4PdfPreviewDialog(
+    title: String,
+    pageBitmaps: List<android.graphics.Bitmap>,
+    shareTestTag: String,
+    printTestTag: String,
+    onDismiss: () -> Unit,
+    onPrintA4: () -> Unit,
+    onSharePdfA4: () -> Unit
+) {
     DisposableEffect(pageBitmaps) {
         onDispose {
             pageBitmaps.forEach { bmp ->
@@ -963,7 +1300,7 @@ private fun DailySalesA4PreviewDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Preview PDF A4",
+                            text = title,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -1020,7 +1357,7 @@ private fun DailySalesA4PreviewDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("a4_preview_share_button")
+                            .testTag(shareTestTag)
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1032,7 +1369,7 @@ private fun DailySalesA4PreviewDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("a4_preview_print_button")
+                            .testTag(printTestTag)
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))

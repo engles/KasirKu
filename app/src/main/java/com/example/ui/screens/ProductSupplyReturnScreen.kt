@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,6 +51,9 @@ import com.example.util.StockValidationHelper
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
 
+private fun isReturnTxType(txType: String): Boolean =
+    txType == "RETUR_PENJUALAN" || txType == "RETUR_PEMBELIAN"
+
 @Composable
 fun ProductSupplyReturnScreen(
     initialTxType: String,
@@ -75,17 +79,26 @@ fun ProductSupplyReturnScreen(
 
     var activeType by remember(initialTxType) { mutableStateOf(initialTxType) }
     var viewMode by remember(initialTxType, initialShowHistory) {
-        mutableStateOf(if (initialShowHistory || initialTxType == "ALL") "HISTORY" else "GRID")
+        mutableStateOf(
+            if (initialShowHistory || initialTxType == "ALL" || isReturnTxType(initialTxType)) {
+                "HISTORY"
+            } else {
+                "GRID"
+            }
+        )
     }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
     var showScanner by remember { mutableStateOf(false) }
     var showCartSheet by remember { mutableStateOf(false) }
     var showPaymentDialog by remember { mutableStateOf(false) }
+    var showClassicReturnDialog by remember { mutableStateOf(false) }
     var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
 
     val selectedLines = remember { mutableStateListOf<TransactionLineItem>() }
 
+    val isReturnType = isReturnTxType(activeType)
+    val supportsGrid = activeType == "PENJUALAN" || activeType == "PEMBELIAN"
     val isSupplierFlow = activeType == "PEMBELIAN" || activeType == "RETUR_PEMBELIAN"
     val requiresStock = StockValidationHelper.requiresAvailableStock(activeType)
 
@@ -201,7 +214,33 @@ fun ProductSupplyReturnScreen(
         )
     }
 
-    if (showCartSheet && selectedLines.isNotEmpty()) {
+    if (showClassicReturnDialog && isReturnType) {
+        SupplyReturnClassicFormDialog(
+            txType = activeType,
+            products = products,
+            customers = customers,
+            suppliers = suppliers,
+            cashboxes = cashboxes,
+            onDismiss = { showClassicReturnDialog = false },
+            onSubmit = { contactId, contactName, contactPhone, method, paid, notes, due, items, box ->
+                showClassicReturnDialog = false
+                viewModel.submitSupplyOrReturnTransaction(
+                    txType = activeType,
+                    contactId = contactId,
+                    contactName = contactName,
+                    contactPhone = contactPhone,
+                    paymentMethod = method,
+                    paidAmount = paid,
+                    notes = notes,
+                    dueDateText = due,
+                    items = items,
+                    cashbox = box
+                )
+            }
+        )
+    }
+
+    if (showCartSheet && supportsGrid && selectedLines.isNotEmpty()) {
         SupplyReturnCartBottomSheet(
             txType = activeType,
             lines = selectedLines,
@@ -221,7 +260,7 @@ fun ProductSupplyReturnScreen(
         )
     }
 
-    if (showPaymentDialog && selectedLines.isNotEmpty()) {
+    if (showPaymentDialog && supportsGrid && selectedLines.isNotEmpty()) {
         SupplyReturnPaymentDialog(
             txType = activeType,
             lines = selectedLines,
@@ -255,14 +294,13 @@ fun ProductSupplyReturnScreen(
         topBar = {
             KasirTopBar(
                 title = "Transaksi Produk",
-                subtitle = if (viewMode == "GRID" && activeType != "ALL") {
-                    "${txTypeLabel(activeType)} • Pilih barang model grid"
-                } else {
-                    "Riwayat ${txTypeLabel(activeType)}"
+                subtitle = when {
+                    supportsGrid && viewMode == "GRID" -> "${txTypeLabel(activeType)} • Pilih barang model grid"
+                    else -> "Riwayat ${txTypeLabel(activeType)}"
                 },
                 onBack = onBack,
                 actions = {
-                    if (activeType != "ALL") {
+                    if (supportsGrid) {
                         IconButton(
                             onClick = { viewMode = if (viewMode == "GRID") "HISTORY" else "GRID" },
                             modifier = Modifier.testTag("product_tx_mode_toggle")
@@ -275,6 +313,16 @@ fun ProductSupplyReturnScreen(
                     }
                 }
             )
+        },
+        floatingActionButton = {
+            if (isReturnType) {
+                ExtendedFloatingActionButton(
+                    onClick = { showClassicReturnDialog = true },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("Catat ${txTypeLabel(activeType)}") },
+                    modifier = Modifier.testTag("return_create_fab")
+                )
+            }
         }
     ) { padding ->
         Column(
@@ -303,7 +351,7 @@ fun ProductSupplyReturnScreen(
                                 if (activeType != key) {
                                     selectedLines.clear()
                                     activeType = key
-                                    viewMode = if (key == "ALL") "HISTORY" else "GRID"
+                                    viewMode = if (key == "ALL" || isReturnTxType(key)) "HISTORY" else "GRID"
                                 }
                             },
                             label = { Text(label) },
@@ -312,7 +360,7 @@ fun ProductSupplyReturnScreen(
                     }
                 }
 
-                if (activeType != "ALL") {
+                if (supportsGrid) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -337,7 +385,7 @@ fun ProductSupplyReturnScreen(
                 }
             }
 
-            if (viewMode == "GRID" && activeType != "ALL") {
+            if (supportsGrid && viewMode == "GRID") {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -564,18 +612,28 @@ fun ProductSupplyReturnScreen(
                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                     if (filteredTx.isEmpty()) {
                         EmptyStateCard(
-                            icon = Icons.Filled.ReceiptLong,
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             title = "Belum Ada Transaksi ${txTypeLabel(activeType)}",
-                            description = "Catat transaksi baru lewat mode grid barang atau ubah filter kategori.",
-                            actionLabel = if (activeType != "ALL") "Buat ${txTypeLabel(activeType)}" else null,
-                            onAction = if (activeType != "ALL") {
-                                { viewMode = "GRID" }
-                            } else null
+                            description = if (isReturnType) {
+                                "Catat transaksi baru atau ubah filter kategori di atas."
+                            } else {
+                                "Catat transaksi baru lewat mode grid barang atau ubah filter kategori."
+                            },
+                            actionLabel = when {
+                                isReturnType -> "Catat Sekarang"
+                                supportsGrid -> "Buat ${txTypeLabel(activeType)}"
+                                else -> null
+                            },
+                            onAction = when {
+                                isReturnType -> ({ showClassicReturnDialog = true })
+                                supportsGrid -> ({ viewMode = "GRID" })
+                                else -> null
+                            }
                         )
                     } else {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp)
+                            contentPadding = PaddingValues(bottom = if (isReturnType) 88.dp else 24.dp)
                         ) {
                             items(filteredTx, key = { it.id }) { tx ->
                                 val isInflow = tx.txType == "PENJUALAN" || tx.txType == "RETUR_PEMBELIAN"
@@ -657,6 +715,220 @@ private fun txTypeLabel(txType: String): String = when (txType) {
     "PEMBELIAN" -> "Pembelian"
     "RETUR_PEMBELIAN" -> "Retur Pembelian"
     else -> "Semua"
+}
+
+@Composable
+private fun SupplyReturnClassicFormDialog(
+    txType: String,
+    products: List<Product>,
+    customers: List<Customer>,
+    suppliers: List<Supplier>,
+    cashboxes: List<Cashbox>,
+    onDismiss: () -> Unit,
+    onSubmit: (
+        contactId: String,
+        contactName: String,
+        contactPhone: String,
+        method: String,
+        paid: Double,
+        notes: String,
+        dueDate: String,
+        items: List<TransactionLineItem>,
+        cashbox: Cashbox?
+    ) -> Unit
+) {
+    val isSupplierFlow = txType == "RETUR_PEMBELIAN"
+    val requiresStock = txType == "RETUR_PEMBELIAN"
+    var selectedContactId by remember { mutableStateOf("") }
+    var selectedContactName by remember { mutableStateOf(if (isSupplierFlow) "Supplier Umum" else "Pelanggan Umum") }
+    var selectedContactPhone by remember { mutableStateOf("") }
+    val selectedCashbox = remember { cashboxes.firstOrNull { it.defaultBox } ?: cashboxes.firstOrNull() }
+    var paymentMethod by remember { mutableStateOf("TUNAI") }
+    var paidInput by remember { mutableStateOf("0") }
+    var dueDate by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    val selectedLines = remember { mutableStateListOf<TransactionLineItem>() }
+
+    var showProductPicker by remember { mutableStateOf(false) }
+    var showContactMenu by remember { mutableStateOf(false) }
+
+    val total = selectedLines.sumOf { it.subtotal }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Catat ${txTypeLabel(txType)}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box {
+                    OutlinedButton(onClick = { showContactMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isSupplierFlow) "Supplier: $selectedContactName" else "Customer: $selectedContactName")
+                    }
+                    DropdownMenu(expanded = showContactMenu, onDismissRequest = { showContactMenu = false }) {
+                        if (isSupplierFlow) {
+                            suppliers.forEach { sup ->
+                                DropdownMenuItem(text = { Text(sup.name) }, onClick = {
+                                    selectedContactId = sup.id
+                                    selectedContactName = sup.name
+                                    selectedContactPhone = sup.phone
+                                    showContactMenu = false
+                                })
+                            }
+                        } else {
+                            customers.forEach { cust ->
+                                DropdownMenuItem(text = { Text(cust.name) }, onClick = {
+                                    selectedContactId = cust.id
+                                    selectedContactName = cust.name
+                                    selectedContactPhone = cust.phone
+                                    showContactMenu = false
+                                })
+                            }
+                        }
+                    }
+                }
+
+                Box {
+                    OutlinedButton(onClick = { showProductPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.AddShoppingCart, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tambah Produk (${selectedLines.size})")
+                    }
+                    DropdownMenu(expanded = showProductPicker, onDismissRequest = { showProductPicker = false }) {
+                        products.forEach { p ->
+                            val unitP = if (isSupplierFlow) p.buyPrice.takeIf { it > 0 } ?: p.sellPrice else p.sellPrice
+                            val currentSelectedQty = selectedLines.firstOrNull { it.productId == p.id }?.quantity ?: 0L
+                            val isBlockedByStock = requiresStock && (p.stock <= 0L || currentSelectedQty >= p.stock)
+                            val stockNote = if (requiresStock && p.stock <= 0L) "Stok Habis (0)" else "Stok ${p.stock}"
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${p.name} - ${formatRupiah(unitP)} ($stockNote)",
+                                        color = if (isBlockedByStock) LossRed else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                enabled = !isBlockedByStock,
+                                onClick = {
+                                    val idx = selectedLines.indexOfFirst { it.productId == p.id }
+                                    if (idx >= 0) {
+                                        val cur = selectedLines[idx]
+                                        val newQ = cur.quantity + 1
+                                        if (!requiresStock || newQ <= p.stock) {
+                                            selectedLines[idx] = cur.copy(quantity = newQ, subtotal = newQ * cur.unitPrice)
+                                        }
+                                    } else if (!requiresStock || p.stock > 0L) {
+                                        selectedLines.add(
+                                            TransactionLineItem(
+                                                productId = p.id,
+                                                productName = p.name,
+                                                barcode = p.barcode,
+                                                unitPrice = unitP,
+                                                costPrice = p.buyPrice,
+                                                quantity = 1L,
+                                                subtotal = unitP
+                                            )
+                                        )
+                                    }
+                                    showProductPicker = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                selectedLines.forEachIndexed { index, line ->
+                    val maxAvailable = products.firstOrNull { it.id == line.productId }?.stock ?: 0L
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(line.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("${line.quantity} x ${formatRupiah(line.unitPrice)}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                if (line.quantity <= 1L) {
+                                    selectedLines.removeAt(index)
+                                } else {
+                                    val newQ = line.quantity - 1L
+                                    selectedLines[index] = line.copy(quantity = newQ, subtotal = newQ * line.unitPrice)
+                                }
+                            }) {
+                                Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val newQ = line.quantity + 1L
+                                    if (!requiresStock || newQ <= maxAvailable) {
+                                        selectedLines[index] = line.copy(quantity = newQ, subtotal = newQ * line.unitPrice)
+                                    }
+                                },
+                                enabled = !requiresStock || line.quantity < maxAvailable
+                            ) {
+                                Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                            }
+                            IconButton(onClick = { selectedLines.removeAt(index) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Hapus", tint = LossRed)
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("TUNAI", "TRANSFER", "TEMPO").forEach { m ->
+                        FilterChip(
+                            selected = paymentMethod == m,
+                            onClick = { paymentMethod = m },
+                            label = { Text(m) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Catatan") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Total: ${formatRupiah(total)}",
+                    style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSubmit(
+                        selectedContactId,
+                        selectedContactName,
+                        selectedContactPhone,
+                        paymentMethod,
+                        paidInput.toDoubleOrNull() ?: 0.0,
+                        notes,
+                        dueDate,
+                        selectedLines.toList(),
+                        selectedCashbox
+                    )
+                },
+                enabled = selectedLines.isNotEmpty() && (!requiresStock || selectedLines.all { line ->
+                    val available = products.firstOrNull { it.id == line.productId }?.stock ?: 0L
+                    available > 0L && line.quantity <= available
+                })
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }
 
 @Composable
