@@ -17,6 +17,7 @@ import com.example.util.DeviceInfoHelper
 import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
 import com.example.util.StockValidationHelper
+import com.example.util.formatPrintTimestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -535,6 +536,8 @@ class PosFeaturesRobolectricTest {
 
         val store = StoreProfile(storeName = "KasirKu Accounting")
         val csv = CashFlowPdfHelper.buildCashFlowCsv(summary, store)
+        assertTrue(csv.contains("LAPORAN ARUS KAS - KasirKu Accounting"))
+        assertFalse(csv.contains("AKUNTING"))
         assertTrue(csv.contains("Debet,Kredit,Saldo"))
         assertTrue(csv.contains("Penjualan pagi"))
 
@@ -557,5 +560,44 @@ class PosFeaturesRobolectricTest {
         val multiSummary = CashFlowPdfHelper.summarizeCashFlow(manyFlows, listOf(boxCash), "HARIAN", "ALL", now)
         val multiBitmaps = CashFlowPdfHelper.renderCashFlowA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
         assertEquals(2, multiBitmaps.size)
+    }
+
+    @Test
+    fun `receipt text includes Dicetak timestamp below footer in dd_MM_yyyy HH_mm format`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 23, 14, 5, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val printedAt = cal.timeInMillis
+        assertEquals("23/12/2026 14:05", formatPrintTimestamp(printedAt))
+
+        val tx = ProductTransaction(
+            invoiceNumber = "INV-TIME-01",
+            totalAmount = 15000.0,
+            paidAmount = 20000.0,
+            changeAmount = 5000.0,
+            items = listOf(
+                TransactionLineItem(
+                    productName = "Teh Tarik",
+                    unitPrice = 15000.0,
+                    quantity = 1,
+                    subtotal = 15000.0
+                )
+            )
+        )
+        val store = StoreProfile(
+            storeName = "KasirKu",
+            receiptFooter = "Terima kasih telah berbelanja"
+        )
+        val receiptText = ReceiptSharePrinterHelper.buildReceiptText(
+            tx = tx,
+            store = store,
+            printedAtMillis = printedAt
+        )
+        val footerIdx = receiptText.indexOf("Terima kasih telah berbelanja")
+        val dicetakLine = "Dicetak : 23/12/2026 14:05"
+        val dicetakIdx = receiptText.indexOf(dicetakLine)
+        assertTrue(footerIdx >= 0)
+        assertTrue(dicetakIdx > footerIdx)
     }
 }

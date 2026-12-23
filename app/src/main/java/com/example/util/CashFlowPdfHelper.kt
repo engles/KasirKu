@@ -357,7 +357,7 @@ object CashFlowPdfHelper {
     fun buildCashFlowCsv(summary: CashFlowReportSummary, store: StoreProfile): String {
         val dateFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("id-ID"))
         return buildString {
-            appendLine("LAPORAN ARUS KAS (AKUNTING) - ${store.storeName}")
+            appendLine("LAPORAN ARUS KAS - ${store.storeName}")
             appendLine("Periode,${summary.periodLabel}")
             appendLine("Akun / Cashbox,${summary.cashboxFilterName}")
             appendLine("Saldo Awal,${summary.openingBalance.toLong()}")
@@ -511,7 +511,7 @@ object CashFlowPdfHelper {
 
         if (pageIndex == 0) {
             canvas.drawText(store.storeName.ifBlank { "KasirKu Store" }.uppercase(), xLeft, y + 13f, primaryPaint)
-            canvas.drawText("Format Akunting • A4 (210 x 297 mm)", xRight, y + 12f, metaRightPaint)
+            canvas.drawText("A4 (210 x 297 mm)", xRight, y + 12f, metaRightPaint)
             y += 19f
 
             val subLine = listOfNotNull(

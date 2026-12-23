@@ -119,7 +119,8 @@ object ReceiptSharePrinterHelper {
     fun buildReceiptText(
         tx: ProductTransaction,
         store: StoreProfile,
-        widthChars: Int = if (store.printerPaperMm == 80L) 42 else 32
+        widthChars: Int = if (store.printerPaperMm == 80L) 42 else 32,
+        printedAtMillis: Long = System.currentTimeMillis()
     ): String {
         val line = "-".repeat(widthChars)
         val sb = StringBuilder()
@@ -159,6 +160,7 @@ object ReceiptSharePrinterHelper {
         if (store.receiptFooter.isNotBlank()) {
             sb.appendLine(store.receiptFooter)
         }
+        sb.appendLine("Dicetak : ${formatPrintTimestamp(printedAtMillis)}")
         return sb.toString()
     }
 
@@ -232,12 +234,14 @@ object ReceiptSharePrinterHelper {
         val spec = paperSpecFor(store.printerPaperMm)
         val logoBitmap = loadReceiptLogoBitmap(context)
         val signatureBitmap = loadSignatureBitmap(context)
+        val printedAtMillis = System.currentTimeMillis()
         val totalHeight = drawReceipt(
             canvas = null,
             tx = tx,
             store = store,
             logoBitmap = logoBitmap,
-            signatureBitmap = signatureBitmap
+            signatureBitmap = signatureBitmap,
+            printedAtMillis = printedAtMillis
         ).roundToInt().coerceAtLeast(spec.minHeight)
 
         val pdfDocument = PdfDocument()
@@ -253,7 +257,8 @@ object ReceiptSharePrinterHelper {
                 tx = tx,
                 store = store,
                 logoBitmap = logoBitmap,
-                signatureBitmap = signatureBitmap
+                signatureBitmap = signatureBitmap,
+                printedAtMillis = printedAtMillis
             )
             pdfDocument.finishPage(page)
             FileOutputStream(outFile).use { out ->
@@ -279,13 +284,15 @@ object ReceiptSharePrinterHelper {
         val spec = paperSpecFor(store.printerPaperMm)
         val logoBitmap = loadReceiptLogoBitmap(context)
         val signatureBitmap = loadSignatureBitmap(context)
+        val printedAtMillis = System.currentTimeMillis()
         val scale = 2f
         val contentHeight = drawReceipt(
             canvas = null,
             tx = tx,
             store = store,
             logoBitmap = logoBitmap,
-            signatureBitmap = signatureBitmap
+            signatureBitmap = signatureBitmap,
+            printedAtMillis = printedAtMillis
         )
         val bitmapWidth = (spec.canvasWidth * scale).roundToInt()
         val bitmapHeight = (contentHeight * scale).roundToInt().coerceAtLeast((spec.minHeight * scale).roundToInt())
@@ -298,7 +305,8 @@ object ReceiptSharePrinterHelper {
                 tx = tx,
                 store = store,
                 logoBitmap = logoBitmap,
-                signatureBitmap = signatureBitmap
+                signatureBitmap = signatureBitmap,
+                printedAtMillis = printedAtMillis
             )
             FileOutputStream(outFile).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -315,13 +323,15 @@ object ReceiptSharePrinterHelper {
         tx: ProductTransaction,
         store: StoreProfile,
         logoBitmap: Bitmap? = null,
-        signatureBitmap: Bitmap? = null
+        signatureBitmap: Bitmap? = null,
+        printedAtMillis: Long = System.currentTimeMillis()
     ): Float = drawReceipt(
         canvas = null,
         tx = tx,
         store = store,
         logoBitmap = logoBitmap,
-        signatureBitmap = signatureBitmap
+        signatureBitmap = signatureBitmap,
+        printedAtMillis = printedAtMillis
     )
 
     private fun loadReceiptLogoBitmap(context: Context): Bitmap? {
@@ -336,7 +346,8 @@ object ReceiptSharePrinterHelper {
         tx: ProductTransaction,
         store: StoreProfile,
         logoBitmap: Bitmap?,
-        signatureBitmap: Bitmap?
+        signatureBitmap: Bitmap?,
+        printedAtMillis: Long = System.currentTimeMillis()
     ): Float {
         val spec = paperSpecFor(store.printerPaperMm)
         val width = spec.canvasWidth
@@ -534,15 +545,17 @@ object ReceiptSharePrinterHelper {
             y += sigH
         }
 
+        y += padding * 0.5f
+        canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
+        y += padding * 0.4f
         if (store.receiptFooter.isNotBlank()) {
-            y += padding * 0.5f
-            canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
-            y += padding * 0.4f
             wrapText(store.receiptFooter, subHeaderPaint, contentWidth).forEach { line ->
                 y += spec.subLineHeight
                 canvas?.drawText(line, centerX, y, subHeaderPaint)
             }
         }
+        y += spec.subLineHeight + 2f
+        canvas?.drawText("Dicetak : ${formatPrintTimestamp(printedAtMillis)}", centerX, y, subHeaderPaint)
 
         y += padding
         return y

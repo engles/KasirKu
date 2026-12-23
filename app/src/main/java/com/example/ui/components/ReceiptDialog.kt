@@ -35,6 +35,7 @@ import com.example.data.model.StoreProfile
 import com.example.ui.theme.MonoNumberStyle
 import com.example.util.ReceiptSharePrinterHelper
 import com.example.util.formatDateTime
+import com.example.util.formatPrintTimestamp
 import com.example.util.formatRupiah
 import kotlinx.coroutines.launch
 
@@ -49,6 +50,7 @@ fun ReceiptDialog(
     val scope = rememberCoroutineScope()
     var targetPhone by remember(transaction.id) { mutableStateOf(transaction.contactPhone) }
     var isPrinting by remember { mutableStateOf(false) }
+    val printedAtMillis = remember(transaction.id) { System.currentTimeMillis() }
 
     val receiptLogoFile = remember {
         ReceiptSharePrinterHelper.loadInternalAssetFile(context, "receipt_logo.jpg")
@@ -249,11 +251,21 @@ fun ReceiptDialog(
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                        if (storeProfile.receiptFooter.isNotBlank()) {
+                            Text(
+                                text = storeProfile.receiptFooter,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF41544C),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
                         Text(
-                            text = storeProfile.receiptFooter,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Dicetak : ${formatPrintTimestamp(printedAtMillis)}",
+                            style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
                             color = Color(0xFF41544C),
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("receipt_printed_timestamp")
                         )
                     }
                 }

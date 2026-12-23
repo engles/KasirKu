@@ -182,7 +182,7 @@ fun ReportsScreen(
             KasirTopBar(
                 title = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
-                    "ARUS_KAS" -> "Laporan Arus Kas (PDF)"
+                    "ARUS_KAS" -> "Laporan Arus Kas"
                     "PRODUK_TERLARIS" -> "Item Paling Sering Terjual"
                     else -> "Laporan Umum"
                 },
@@ -292,7 +292,7 @@ fun ReportsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
-                    "ARUS_KAS" to "Arus Kas (PDF)",
+                    "ARUS_KAS" to "Arus Kas",
                     "PENJUALAN_HARIAN" to "Penjualan Harian",
                     "PRODUK_TERLARIS" to "Produk Terlaris",
                     "HARIAN" to "Laporan Harian",

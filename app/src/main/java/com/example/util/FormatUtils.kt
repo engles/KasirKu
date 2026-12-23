@@ -36,6 +36,11 @@ fun formatTimeOnly(epochMillis: Long): String {
     return sdf.format(Date(epochMillis))
 }
 
+fun formatPrintTimestamp(epochMillis: Long = System.currentTimeMillis()): String {
+    val sdf = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
+    return sdf.format(Date(epochMillis))
+}
+
 fun formatQueueCode(prefix: String, number: Long): String {
     val cleanPrefix = prefix.ifBlank { "A" }.uppercase(idLocale)
     return "$cleanPrefix-${number.toString().padStart(3, '0')}"

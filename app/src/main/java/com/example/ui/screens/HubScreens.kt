@@ -373,8 +373,8 @@ fun ReportsAndSettingsHubScreen(
                 MenuHubTile("Laporan Saldo", "Posisi saldo kas, piutang & hutang", Icons.Filled.AccountBalanceWallet, onClick = { onOpenReports("SALDO") })
             }
             MenuHubTile(
-                "Laporan Arus Kas (PDF A4)",
-                "Laporan keuangan format akunting (Debet, Kredit & Saldo)",
+                "Laporan Arus Kas",
+                "Laporan keuangan (Debet, Kredit & Saldo)",
                 Icons.Filled.AccountBalance,
                 onClick = { onOpenReports("ARUS_KAS") }
             )
