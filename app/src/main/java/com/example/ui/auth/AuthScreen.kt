@@ -299,7 +299,7 @@ fun AuthScreen(
                 )
                 AuthFeatureRow(
                     icon = Icons.Filled.ReceiptLong,
-                    title = "Kirim Nota WhatsApp & SMS",
+                    title = "Kirim Nota WhatsApp atau Gambar",
                     subtitle = "Kirim struk belanja ke pelanggan atau bagikan laporan harian"
                 )
             }
