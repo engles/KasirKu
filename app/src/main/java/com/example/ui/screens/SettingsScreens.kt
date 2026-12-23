@@ -954,7 +954,7 @@ private fun RegisteredDevicesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Perangkat Terdaftar (Firebase)", fontWeight = FontWeight.Bold) },
+        title = { Text("Perangkat Terdaftar", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

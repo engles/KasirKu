@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -101,14 +102,17 @@ fun BarcodeScannerDialog(
                             .fillMaxWidth()
                             .height(220.dp)
                             .clip(RoundedCornerShape(16.dp))
+                            .clipToBounds()
                             .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
                         val barcodeScanner = remember { BarcodeScanning.getClient() }
+                        var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
                         DisposableEffect(Unit) {
                             onDispose {
+                                runCatching { boundCameraProvider?.unbindAll() }
                                 barcodeScanner.close()
                                 cameraExecutor.shutdown()
                             }
@@ -116,11 +120,16 @@ fun BarcodeScannerDialog(
 
                         AndroidView(
                             factory = { ctx ->
-                                val previewView = PreviewView(ctx)
+                                val previewView = PreviewView(ctx).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    clipToOutline = true
+                                }
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
                                     try {
                                         val cameraProvider = cameraProviderFuture.get()
+                                        boundCameraProvider = cameraProvider
                                         val preview = Preview.Builder().build().also {
                                             it.surfaceProvider = previewView.surfaceProvider
                                         }
@@ -162,7 +171,10 @@ fun BarcodeScannerDialog(
                                 }, ContextCompat.getMainExecutor(ctx))
                                 previewView
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clipToBounds()
                         )
                     }
                 } else {
