@@ -79,6 +79,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease :app:bundleRelease :app:signingReport --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
 
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasirku-release-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      
       - name: Upload Release APK & AAB artifacts
         uses: actions/upload-artifact@v4
         with:
