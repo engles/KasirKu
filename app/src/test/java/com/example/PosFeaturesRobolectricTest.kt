@@ -291,6 +291,11 @@ class PosFeaturesRobolectricTest {
         assertEquals(36000.0, summary.estimatedGrossProfit, 0.01)
         assertEquals(1, summary.paymentBreakdown["TUNAI"]?.first)
         assertEquals(1, summary.paymentBreakdown["QRIS"]?.first)
+        assertEquals(2, summary.itemSales.size)
+        assertEquals("Kopi Susu", summary.itemSales[0].productName)
+        assertEquals(2L, summary.itemSales[0].totalQuantity)
+        assertEquals(1, summary.itemSales[0].transactionCount)
+        assertEquals("Nasi Goreng", summary.itemSales[1].productName)
 
         val store = StoreProfile(storeName = "KasirKu A4")
         val bitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(summary, store, scale = 1.0f)
@@ -304,6 +309,29 @@ class PosFeaturesRobolectricTest {
         val multiSummary = DailySalesPdfHelper.summarizeDailySales(manySales, now)
         val multiBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
         assertEquals(2, multiBitmaps.size)
+
+        val manyDistinctItemsSale = ProductTransaction(
+            invoiceNumber = "INV-ITEMS",
+            txType = "PENJUALAN",
+            paymentMethod = "TUNAI",
+            totalAmount = 300000.0,
+            epochMillis = now,
+            items = (1..25).map { idx ->
+                TransactionLineItem(
+                    productId = "item_$idx",
+                    productName = "Produk Harian $idx",
+                    unitPrice = 10000.0,
+                    costPrice = 6000.0,
+                    quantity = idx.toLong(),
+                    subtotal = 10000.0 * idx
+                )
+            }
+        )
+        val itemOverflowSummary = DailySalesPdfHelper.summarizeDailySales(listOf(manyDistinctItemsSale), now)
+        assertEquals(25, itemOverflowSummary.itemSales.size)
+        assertEquals("Produk Harian 25", itemOverflowSummary.itemSales.first().productName)
+        val itemOverflowBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(itemOverflowSummary, store, scale = 1.0f)
+        assertEquals(2, itemOverflowBitmaps.size)
     }
 
     @Test

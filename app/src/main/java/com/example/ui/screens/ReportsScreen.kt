@@ -72,6 +72,7 @@ fun ReportsScreen(
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var bestSellerPeriod by remember { mutableStateOf("SEMUA") }
+    var dailyDetailMode by remember { mutableStateOf("SEMUA") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var showA4Preview by remember { mutableStateOf(false) }
     var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
@@ -82,6 +83,9 @@ fun ReportsScreen(
 
     val dailySalesSummary = remember(prodTxs, selectedDateMillis) {
         DailySalesPdfHelper.summarizeDailySales(prodTxs, selectedDateMillis)
+    }
+    val todaySalesSummary = remember(prodTxs) {
+        DailySalesPdfHelper.summarizeDailySales(prodTxs, System.currentTimeMillis())
     }
     val bestSellers = remember(prodTxs, bestSellerPeriod) {
         DailySalesPdfHelper.summarizeBestSellingProducts(prodTxs, bestSellerPeriod)
@@ -172,10 +176,17 @@ fun ReportsScreen(
                                     appendLine("Omzet Penjualan,${dailySalesSummary.totalSales.toLong()}")
                                     appendLine("Jumlah Transaksi,${dailySalesSummary.totalTransactions}")
                                     appendLine()
+                                    appendLine("LAPORAN PER NOTA")
                                     appendLine("No Nota,Waktu,Pelanggan,Kasir,Metode,Item,Total")
                                     dailySalesSummary.sales.forEach { tx ->
                                         val qty = tx.items.sumOf { it.quantity }
                                         appendLine("${tx.invoiceNumber},${formatTimeOnly(tx.epochMillis)},${tx.contactName},${tx.operatorName},${tx.paymentMethod},$qty,${tx.totalAmount.toLong()}")
+                                    }
+                                    appendLine()
+                                    appendLine("LAPORAN PER ITEM")
+                                    appendLine("No,Nama Produk,Jumlah Nota,Qty Terjual,Total Omzet,Estimasi Laba")
+                                    dailySalesSummary.itemSales.forEachIndexed { idx, item ->
+                                        appendLine("${idx + 1},\"${item.productName.replace("\"", "\"\"")}\",${item.transactionCount},${item.totalQuantity},${item.totalRevenue.toLong()},${item.estimatedProfit.toLong()}")
                                     }
                                 }
                                 "PRODUK_TERLARIS" -> buildString {
@@ -373,11 +384,23 @@ fun ReportsScreen(
                     }
                 }
 
-                Text(
-                    text = "Daftar Penjualan (${dailySalesSummary.sales.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "SEMUA" to "Nota & Item",
+                        "PER_NOTA" to "Per Nota (${dailySalesSummary.sales.size})",
+                        "PER_ITEM" to "Per Item (${dailySalesSummary.itemSales.size})"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = dailyDetailMode == key,
+                            onClick = { dailyDetailMode = key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("daily_detail_mode_${key.lowercase()}")
+                        )
+                    }
+                }
 
                 if (dailySalesSummary.sales.isEmpty()) {
                     EmptyStateCard(
@@ -386,71 +409,89 @@ fun ReportsScreen(
                         description = "Belum ada transaksi penjualan pada tanggal ${formatDateOnly(selectedDateMillis)}."
                     )
                 } else {
-                    dailySalesSummary.sales.forEach { tx ->
-                        val itemQty = tx.items.sumOf { it.quantity }
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { previewTx = tx },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = tx.invoiceNumber,
-                                        style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
+                    if (dailyDetailMode == "SEMUA" || dailyDetailMode == "PER_NOTA") {
+                        Text(
+                            text = "Laporan Per Nota (${dailySalesSummary.sales.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        dailySalesSummary.sales.forEach { tx ->
+                            val itemQty = tx.items.sumOf { it.quantity }
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { previewTx = tx },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}",
+                                            text = tx.invoiceNumber,
+                                            style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "${tx.contactName.ifBlank { "Umum" }} • Kasir: ${tx.operatorName.ifBlank { "Owner" }} • $itemQty item",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (ReceiptSharePrinterHelper.shouldShowQueueNumber(tx, store)) {
+                                        Text(
+                                            text = "No. Antrian: ${tx.queueNumber}",
+                                            style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Ketuk untuk lihat nota",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = formatRupiah(tx.totalAmount),
+                                            style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                            color = ProfitGreen,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "${tx.contactName.ifBlank { "Umum" }} • Kasir: ${tx.operatorName.ifBlank { "Owner" }} • $itemQty item",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (ReceiptSharePrinterHelper.shouldShowQueueNumber(tx, store)) {
-                                    Text(
-                                        text = "No. Antrian: ${tx.queueNumber}",
-                                        style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Ketuk untuk lihat nota",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = formatRupiah(tx.totalAmount),
-                                        style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
-                                        color = ProfitGreen,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
                             }
+                        }
+                    }
+
+                    if (dailyDetailMode == "SEMUA" || dailyDetailMode == "PER_ITEM") {
+                        Text(
+                            text = "Laporan Per Item (${dailySalesSummary.itemSales.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        dailySalesSummary.itemSales.forEachIndexed { idx, item ->
+                            DailyItemSaleCard(index = idx, item = item)
                         }
                     }
                 }
@@ -775,6 +816,58 @@ fun ReportsScreen(
                         ReportRow("Pengeluaran Umum & Kirim", formatRupiah(totalExpenses))
                     }
                 }
+
+                if (activeTab == "HARIAN" && todaySalesSummary.sales.isNotEmpty()) {
+                    Text(
+                        text = "Penjualan Hari Ini Per Nota (${todaySalesSummary.sales.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    todaySalesSummary.sales.forEach { tx ->
+                        val itemQty = tx.items.sumOf { it.quantity }
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { previewTx = tx },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tx.invoiceNumber,
+                                        style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${formatTimeOnly(tx.epochMillis)} • ${tx.contactName.ifBlank { "Umum" }} • $itemQty item",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = formatRupiah(tx.totalAmount),
+                                    style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                    color = ProfitGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Penjualan Hari Ini Per Item (${todaySalesSummary.itemSales.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    todaySalesSummary.itemSales.forEachIndexed { idx, item ->
+                        DailyItemSaleCard(index = idx, item = item)
+                    }
+                }
             }
 
             if (activeTab != "PENJUALAN_HARIAN") {
@@ -946,6 +1039,71 @@ private fun DailySalesA4PreviewDialog(
                         Text("Print A4")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyItemSaleCard(index: Int, item: BestSellingProductStat) {
+    val avgUnitPrice = if (item.totalQuantity > 0L) item.totalRevenue / item.totalQuantity else 0.0
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("daily_item_sale_${index + 1}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = "#${index + 1}",
+                        style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.productName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Terjual ${item.totalQuantity} unit • ${item.transactionCount} nota • @ ${formatRupiah(avgUnitPrice)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formatRupiah(item.totalRevenue),
+                    style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                    color = ProfitGreen,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Laba ${formatRupiah(item.estimatedProfit)}",
+                    style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

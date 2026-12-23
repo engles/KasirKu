@@ -34,7 +34,7 @@ object KasirRoutes {
     const val TAB_KELOLA = "tab_kelola"
     const val TAB_LAPORAN = "tab_laporan"
 
-    const val PRODUCT_TX = "product_tx/{type}"
+    const val PRODUCT_TX = "product_tx/{type}?history={history}"
     const val FINANCIAL_TX = "financial_tx/{type}"
     const val PRODUCT_CATALOG = "product_catalog/{tab}"
     const val CONTACTS = "contacts/{tab}"
@@ -42,7 +42,7 @@ object KasirRoutes {
     const val REPORTS = "reports/{tab}"
     const val SETTINGS = "settings"
 
-    fun productTx(type: String) = "product_tx/$type"
+    fun productTx(type: String, showHistory: Boolean = false) = "product_tx/$type?history=$showHistory"
     fun financialTx(type: String) = "financial_tx/$type"
     fun productCatalog(tab: String) = "product_catalog/$tab"
     fun contacts(tab: String) = "contacts/$tab"
@@ -174,7 +174,7 @@ fun KasirAppShell(
                         PosRegisterScreen(
                             viewModel = viewModel,
                             onNavigateToProducts = { navController.navigate(KasirRoutes.productCatalog("PRODUK")) },
-                            onNavigateToSalesHistory = { navController.navigate(KasirRoutes.productTx("PENJUALAN")) }
+                            onNavigateToSalesHistory = { navController.navigate(KasirRoutes.productTx("PENJUALAN", showHistory = true)) }
                         )
                     }
                     composable(KasirRoutes.TAB_TRANSAKSI) {
@@ -208,11 +208,19 @@ fun KasirAppShell(
                     }
                     composable(
                         route = KasirRoutes.PRODUCT_TX,
-                        arguments = listOf(navArgument("type") { type = NavType.StringType })
+                        arguments = listOf(
+                            navArgument("type") { type = NavType.StringType },
+                            navArgument("history") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            }
+                        )
                     ) { backStack ->
                         val type = backStack.arguments?.getString("type") ?: "PENJUALAN"
+                        val showHistory = backStack.arguments?.getBoolean("history") ?: false
                         ProductSupplyReturnScreen(
                             initialTxType = type,
+                            initialShowHistory = showHistory,
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() }
                         )
