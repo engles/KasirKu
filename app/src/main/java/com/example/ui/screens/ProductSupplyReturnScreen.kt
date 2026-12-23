@@ -47,6 +47,7 @@ import com.example.ui.theme.MonoNumberStyle
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
@@ -214,7 +215,31 @@ fun ProductSupplyReturnScreen(
         )
     }
 
-    if (showClassicReturnDialog && isReturnType) {
+    if (showClassicReturnDialog && activeType == "RETUR_PENJUALAN") {
+        SalesReturnInvoiceFormDialog(
+            products = products,
+            transactions = transactions,
+            cashboxes = cashboxes,
+            onDismiss = { showClassicReturnDialog = false },
+            onSubmit = { invoice, returnKind, method, notes, items, box ->
+                showClassicReturnDialog = false
+                viewModel.submitSupplyOrReturnTransaction(
+                    txType = "RETUR_PENJUALAN",
+                    contactId = invoice.contactId,
+                    contactName = invoice.contactName,
+                    contactPhone = invoice.contactPhone,
+                    paymentMethod = method,
+                    paidAmount = 0.0,
+                    notes = notes,
+                    dueDateText = "",
+                    items = items,
+                    cashbox = box,
+                    sourceInvoice = invoice,
+                    returnKind = returnKind
+                )
+            }
+        )
+    } else if (showClassicReturnDialog && activeType == "RETUR_PEMBELIAN") {
         SupplyReturnClassicFormDialog(
             txType = activeType,
             products = products,
@@ -636,6 +661,8 @@ fun ProductSupplyReturnScreen(
                             contentPadding = PaddingValues(bottom = if (isReturnType) 88.dp else 24.dp)
                         ) {
                             items(filteredTx, key = { it.id }) { tx ->
+                                val isGoodsRet = SalesReturnHelper.isGoodsReturn(tx)
+                                val srcInvoice = SalesReturnHelper.sourceInvoiceOf(tx)
                                 val isInflow = tx.txType == "PENJUALAN" || tx.txType == "RETUR_PEMBELIAN"
                                 Card(
                                     modifier = Modifier
@@ -661,7 +688,7 @@ fun ProductSupplyReturnScreen(
                                                 color = MaterialTheme.colorScheme.secondaryContainer
                                             ) {
                                                 Text(
-                                                    text = txTypeLabel(tx.txType),
+                                                    text = if (isGoodsRet) "Retur Barang" else txTypeLabel(tx.txType),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                 )
@@ -673,6 +700,13 @@ fun ProductSupplyReturnScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        if (srcInvoice.isNotBlank()) {
+                                            Text(
+                                                text = "Dari Nota: $srcInvoice • ${if (isGoodsRet) "Stok berkurang" else "Refund kas"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                         if (tx.queueNumber.isNotBlank()) {
                                             Text(
                                                 text = "No. Antrian: ${tx.queueNumber}",
@@ -692,9 +726,17 @@ fun ProductSupplyReturnScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                text = (if (isInflow) "+" else "-") + formatRupiah(tx.totalAmount),
+                                                text = when {
+                                                    isGoodsRet -> "Tukar Barang (${formatRupiah(tx.totalAmount)})"
+                                                    isInflow -> "+" + formatRupiah(tx.totalAmount)
+                                                    else -> "-" + formatRupiah(tx.totalAmount)
+                                                },
                                                 style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
-                                                color = if (isInflow) ProfitGreen else LossRed,
+                                                color = when {
+                                                    isGoodsRet -> MaterialTheme.colorScheme.primary
+                                                    isInflow -> ProfitGreen
+                                                    else -> LossRed
+                                                },
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -715,6 +757,352 @@ private fun txTypeLabel(txType: String): String = when (txType) {
     "PEMBELIAN" -> "Pembelian"
     "RETUR_PEMBELIAN" -> "Retur Pembelian"
     else -> "Semua"
+}
+
+@Composable
+private fun SalesReturnInvoiceFormDialog(
+    products: List<Product>,
+    transactions: List<ProductTransaction>,
+    cashboxes: List<Cashbox>,
+    onDismiss: () -> Unit,
+    onSubmit: (
+        invoice: ProductTransaction,
+        returnKind: String,
+        method: String,
+        notes: String,
+        items: List<TransactionLineItem>,
+        cashbox: Cashbox?
+    ) -> Unit
+) {
+    val eligibleInvoices = remember(transactions) {
+        SalesReturnHelper.eligibleSalesInvoices(transactions)
+    }
+    var invoiceSearch by remember { mutableStateOf("") }
+    var showInvoiceMenu by remember { mutableStateOf(false) }
+    var selectedInvoice by remember { mutableStateOf<ProductTransaction?>(eligibleInvoices.firstOrNull()) }
+    var returnKind by remember { mutableStateOf(SalesReturnHelper.RETURN_KIND_BARANG) }
+    var paymentMethod by remember { mutableStateOf("TUNAI") }
+    var notes by remember { mutableStateOf("") }
+    val selectedCashbox = remember(cashboxes) { cashboxes.firstOrNull { it.defaultBox } ?: cashboxes.firstOrNull() }
+    val returnQtyByKey = remember { mutableStateMapOf<String, Long>() }
+
+    val filteredInvoices = remember(eligibleInvoices, invoiceSearch) {
+        val q = invoiceSearch.trim()
+        if (q.isBlank()) {
+            eligibleInvoices
+        } else {
+            eligibleInvoices.filter {
+                it.invoiceNumber.contains(q, ignoreCase = true) ||
+                    it.contactName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val returnableItems = remember(selectedInvoice, transactions) {
+        selectedInvoice?.let { SalesReturnHelper.returnableItemsForInvoice(it, transactions) }.orEmpty()
+    }
+
+    val productMap = remember(products) { products.associateBy { it.id } }
+
+    fun itemKey(item: TransactionLineItem): String =
+        item.productId.ifBlank { item.productName.trim().lowercase() }
+
+    fun maxAllowedFor(entry: SalesReturnHelper.ReturnableInvoiceItem): Long {
+        if (returnKind == SalesReturnHelper.RETURN_KIND_BARANG) {
+            val storeStock = productMap[entry.lineItem.productId]?.stock ?: entry.maxReturnQty
+            return minOf(entry.maxReturnQty, storeStock).coerceAtLeast(0L)
+        }
+        return entry.maxReturnQty.coerceAtLeast(0L)
+    }
+
+    LaunchedEffect(selectedInvoice?.id, returnKind) {
+        returnableItems.forEach { entry ->
+            val key = itemKey(entry.lineItem)
+            val maxAllowed = maxAllowedFor(entry)
+            val cur = returnQtyByKey[key] ?: 0L
+            if (cur > maxAllowed) {
+                if (maxAllowed <= 0L) returnQtyByKey.remove(key) else returnQtyByKey[key] = maxAllowed
+            }
+        }
+    }
+
+    val chosenItems = returnableItems.mapNotNull { entry ->
+        val qty = returnQtyByKey[itemKey(entry.lineItem)] ?: 0L
+        if (qty > 0L) {
+            entry.lineItem.copy(
+                quantity = qty,
+                subtotal = entry.lineItem.unitPrice * qty
+            )
+        } else {
+            null
+        }
+    }
+
+    val totalReturnAmount = chosenItems.sumOf { it.subtotal }
+    val validationError = SalesReturnHelper.validateSalesReturnAgainstInvoice(
+        invoice = selectedInvoice,
+        returnItems = chosenItems,
+        allTransactions = transactions,
+        products = products,
+        returnKind = returnKind
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Catat Retur Penjualan",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 500.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (eligibleInvoices.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                        title = "Belum Ada Nota Penjualan",
+                        description = "Lakukan transaksi penjualan terlebih dahulu sebelum mencatat retur penjualan."
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = invoiceSearch,
+                        onValueChange = { invoiceSearch = it },
+                        label = { Text("Cari No. Nota / Pelanggan") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sales_return_invoice_search")
+                    )
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showInvoiceMenu = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("sales_return_invoice_picker")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = selectedInvoice?.let { "${it.invoiceNumber} (${it.contactName})" }
+                                    ?: "Pilih Nota Penjualan",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = showInvoiceMenu,
+                            onDismissRequest = { showInvoiceMenu = false }
+                        ) {
+                            filteredInvoices.forEach { inv ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = "${inv.invoiceNumber} • ${inv.contactName}",
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "${formatDateTime(inv.epochMillis)} • ${formatRupiah(inv.totalAmount)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        if (selectedInvoice?.id != inv.id) {
+                                            returnQtyByKey.clear()
+                                            selectedInvoice = inv
+                                        }
+                                        showInvoiceMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    selectedInvoice?.let { inv ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Nota: ${inv.invoiceNumber}",
+                                    style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Pelanggan: ${inv.contactName} • ${formatDateTime(inv.epochMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Text("Jenis Retur", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = returnKind == SalesReturnHelper.RETURN_KIND_BARANG,
+                            onClick = { returnKind = SalesReturnHelper.RETURN_KIND_BARANG },
+                            label = { Text("Retur Barang") },
+                            modifier = Modifier.testTag("sales_return_kind_barang")
+                        )
+                        FilterChip(
+                            selected = returnKind == SalesReturnHelper.RETURN_KIND_UANG,
+                            onClick = { returnKind = SalesReturnHelper.RETURN_KIND_UANG },
+                            label = { Text("Refund Uang") },
+                            modifier = Modifier.testTag("sales_return_kind_uang")
+                        )
+                    }
+                    Text(
+                        text = if (returnKind == SalesReturnHelper.RETURN_KIND_BARANG) {
+                            "Retur berupa barang: mengurangi stok toko sebagai barang pengganti (tanpa potong kas)."
+                        } else {
+                            "Retur berupa uang: mengembalikan dana dari kas & menambah stok toko."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "Barang pada Nota (${returnableItems.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    returnableItems.forEach { entry ->
+                        val item = entry.lineItem
+                        val key = itemKey(item)
+                        val qty = returnQtyByKey[key] ?: 0L
+                        val storeStock = productMap[item.productId]?.stock
+                        val maxAllowed = maxAllowedFor(entry)
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.productName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${formatRupiah(item.unitPrice)} • Di nota: ${entry.soldQty} (Sisa: ${entry.maxReturnQty})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (returnKind == SalesReturnHelper.RETURN_KIND_BARANG && storeStock != null) {
+                                        Text(
+                                            text = if (storeStock <= 0L) "Stok toko habis (0)" else "Stok toko: $storeStock",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (storeStock <= 0L) LossRed else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            if (qty <= 1L) returnQtyByKey.remove(key)
+                                            else returnQtyByKey[key] = qty - 1L
+                                        },
+                                        enabled = qty > 0L
+                                    ) {
+                                        Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
+                                    }
+                                    Text(
+                                        text = "$qty",
+                                        style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (qty < maxAllowed) {
+                                                returnQtyByKey[key] = qty + 1L
+                                            }
+                                        },
+                                        enabled = qty < maxAllowed
+                                    ) {
+                                        Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (returnKind == SalesReturnHelper.RETURN_KIND_UANG) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("TUNAI", "TRANSFER").forEach { m ->
+                                FilterChip(
+                                    selected = paymentMethod == m,
+                                    onClick = { paymentMethod = m },
+                                    label = { Text(m) }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Catatan Retur") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = "Nilai Retur: ${formatRupiah(totalReturnAmount)}",
+                        style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val inv = selectedInvoice ?: return@Button
+                    onSubmit(
+                        inv,
+                        returnKind,
+                        if (returnKind == SalesReturnHelper.RETURN_KIND_BARANG) "TUNAI" else paymentMethod,
+                        notes,
+                        chosenItems,
+                        selectedCashbox
+                    )
+                },
+                enabled = selectedInvoice != null && chosenItems.isNotEmpty() && validationError == null,
+                modifier = Modifier.testTag("sales_return_submit_button")
+            ) {
+                Text("Simpan Retur")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }
 
 @Composable

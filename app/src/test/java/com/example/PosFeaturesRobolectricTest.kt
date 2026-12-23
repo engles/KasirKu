@@ -16,6 +16,7 @@ import com.example.util.DailySalesPdfHelper
 import com.example.util.DeviceInfoHelper
 import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
+import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.formatPrintTimestamp
 import org.junit.Assert.assertEquals
@@ -621,5 +622,129 @@ class PosFeaturesRobolectricTest {
         val dicetakIdx = receiptText.indexOf(dicetakLine)
         assertTrue(footerIdx >= 0)
         assertTrue(dicetakIdx > footerIdx)
+    }
+
+    @Test
+    fun `sales return validates against source invoice limits and goods return reduces stock`() {
+        val prodA = Product(id = "p_a", name = "Kopi Arabika", stock = 2L, sellPrice = 30000.0, active = true)
+        val prodB = Product(id = "p_b", name = "Susu Oat", stock = 5L, sellPrice = 20000.0, active = true)
+        val prodOther = Product(id = "p_other", name = "Matcha Powder", stock = 10L, sellPrice = 40000.0, active = true)
+        val products = listOf(prodA, prodB, prodOther)
+
+        val saleInvoice = ProductTransaction(
+            id = "tx_sale_1",
+            invoiceNumber = "INV-2026-001",
+            txType = "PENJUALAN",
+            contactId = "c1",
+            contactName = "Budi",
+            epochMillis = 1000L,
+            items = listOf(
+                TransactionLineItem(productId = "p_a", productName = "Kopi Arabika", unitPrice = 30000.0, quantity = 3L, subtotal = 90000.0),
+                TransactionLineItem(productId = "p_b", productName = "Susu Oat", unitPrice = 20000.0, quantity = 2L, subtotal = 40000.0)
+            )
+        )
+        val priorPartialReturn = ProductTransaction(
+            id = "tx_ret_prev",
+            invoiceNumber = "RJ-2026-001",
+            txType = "RETUR_PENJUALAN",
+            priceTierName = SalesReturnHelper.RETURN_KIND_UANG,
+            discountName = "INV-2026-001",
+            epochMillis = 2000L,
+            items = listOf(
+                TransactionLineItem(productId = "p_a", productName = "Kopi Arabika", unitPrice = 30000.0, quantity = 1L, subtotal = 30000.0)
+            )
+        )
+        val allTransactions = listOf(saleInvoice, priorPartialReturn)
+
+        val eligibleInvoices = SalesReturnHelper.eligibleSalesInvoices(allTransactions)
+        assertEquals(1, eligibleInvoices.size)
+        assertEquals("INV-2026-001", eligibleInvoices.first().invoiceNumber)
+
+        val returnables = SalesReturnHelper.returnableItemsForInvoice(saleInvoice, allTransactions)
+        assertEquals(2, returnables.size)
+        assertEquals(3L, returnables[0].soldQty)
+        assertEquals(1L, returnables[0].alreadyReturnedQty)
+        assertEquals(2L, returnables[0].maxReturnQty)
+        assertEquals(2L, returnables[1].maxReturnQty)
+
+        // Reject item not present in the source invoice
+        val notOnInvoice = listOf(
+            TransactionLineItem(productId = "p_other", productName = "Matcha Powder", unitPrice = 40000.0, quantity = 1L, subtotal = 40000.0)
+        )
+        assertNotNull(
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = saleInvoice,
+                returnItems = notOnInvoice,
+                allTransactions = allTransactions,
+                products = products,
+                returnKind = SalesReturnHelper.RETURN_KIND_UANG
+            )
+        )
+
+        // Reject quantity exceeding remaining invoice quota (sold 3, already returned 1 -> max 2)
+        val exceedInvoiceQty = listOf(
+            TransactionLineItem(productId = "p_a", productName = "Kopi Arabika", unitPrice = 30000.0, quantity = 3L, subtotal = 90000.0)
+        )
+        assertNotNull(
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = saleInvoice,
+                returnItems = exceedInvoiceQty,
+                allTransactions = allTransactions,
+                products = products,
+                returnKind = SalesReturnHelper.RETURN_KIND_UANG
+            )
+        )
+
+        // Goods return checks store stock as well (prodA store stock = 2, requesting 2 is valid)
+        val validQty = listOf(
+            TransactionLineItem(productId = "p_a", productName = "Kopi Arabika", unitPrice = 30000.0, quantity = 2L, subtotal = 60000.0)
+        )
+        assertNull(
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = saleInvoice,
+                returnItems = validQty,
+                allTransactions = allTransactions,
+                products = products,
+                returnKind = SalesReturnHelper.RETURN_KIND_BARANG
+            )
+        )
+
+        // Goods return blocks when store stock is 0 or insufficient
+        val lowStockProducts = listOf(prodA.copy(stock = 1L), prodB)
+        assertNotNull(
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = saleInvoice,
+                returnItems = validQty,
+                allTransactions = allTransactions,
+                products = lowStockProducts,
+                returnKind = SalesReturnHelper.RETURN_KIND_BARANG
+            )
+        )
+        // Cash refund return still succeeds even if store stock is 0 because returned goods replenish stock
+        assertNull(
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = saleInvoice,
+                returnItems = validQty,
+                allTransactions = allTransactions,
+                products = lowStockProducts,
+                returnKind = SalesReturnHelper.RETURN_KIND_UANG
+            )
+        )
+
+        // Verify stock delta direction: goods return subtracts stock (-qty), cash return adds stock (+qty)
+        val goodsReturnTx = ProductTransaction(
+            txType = "RETUR_PENJUALAN",
+            priceTierName = SalesReturnHelper.RETURN_KIND_BARANG,
+            discountName = "INV-2026-001"
+        )
+        val cashReturnTx = ProductTransaction(
+            txType = "RETUR_PENJUALAN",
+            priceTierName = SalesReturnHelper.RETURN_KIND_UANG,
+            discountName = "INV-2026-001"
+        )
+        assertTrue(SalesReturnHelper.isGoodsReturn(goodsReturnTx))
+        assertFalse(SalesReturnHelper.isGoodsReturn(cashReturnTx))
+        assertEquals(-2L, SalesReturnHelper.stockDeltaForLine(goodsReturnTx, 2L))
+        assertEquals(2L, SalesReturnHelper.stockDeltaForLine(cashReturnTx, 2L))
     }
 }

@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.*
+import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.generateInvoiceNumber
 import com.google.firebase.Firebase
@@ -370,7 +371,12 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             require(tx.items.isNotEmpty()) { "Daftar produk tidak boleh kosong" }
-            val stockError = StockValidationHelper.validateOutgoingItems(tx.txType, tx.items, currentProducts)
+            val stockError = StockValidationHelper.validateOutgoingItems(
+                txType = tx.txType,
+                items = tx.items,
+                products = currentProducts,
+                returnKind = tx.priceTierName
+            )
             if (stockError != null) {
                 throw IllegalStateException(stockError)
             }
@@ -389,12 +395,8 @@ class PosRepository(
             // 1. Update stock per product
             val productMap = currentProducts.associateBy { it.id }
             val deltaByProductId = mutableMapOf<String, Long>()
-            tx.items.forEach { line ->
-                val delta = when (tx.txType) {
-                    "PENJUALAN", "RETUR_PEMBELIAN" -> -line.quantity
-                    "PEMBELIAN", "RETUR_PENJUALAN" -> line.quantity
-                    else -> 0L
-                }
+            finalTx.items.forEach { line ->
+                val delta = SalesReturnHelper.stockDeltaForLine(finalTx, line.quantity)
                 deltaByProductId[line.productId] = (deltaByProductId[line.productId] ?: 0L) + delta
             }
             deltaByProductId.forEach { (productId, totalDelta) ->
@@ -413,6 +415,7 @@ class PosRepository(
             }
 
             // 2. Cashbox & CashFlow OR DebtRecord (when TEMPO)
+            val isGoodsReturn = SalesReturnHelper.isGoodsReturn(finalTx)
             if (tx.paymentMethod == "TEMPO" && (tx.txType == "PENJUALAN" || tx.txType == "PEMBELIAN")) {
                 val debtRef = userDoc(uid).collection("debts").document()
                 val debtKind = if (tx.txType == "PENJUALAN") "PIUTANG" else "HUTANG"
@@ -466,7 +469,7 @@ class PosRepository(
                         ).toCreateMap(uid)
                     )
                 }
-            } else if (currentCashbox != null && tx.totalAmount > 0) {
+            } else if (!isGoodsReturn && currentCashbox != null && tx.totalAmount > 0) {
                 val isInflow = tx.txType == "PENJUALAN" || tx.txType == "RETUR_PEMBELIAN"
                 val cashDelta = if (isInflow) tx.totalAmount else -tx.totalAmount
                 val boxRef = userDoc(uid).collection("cashboxes").document(currentCashbox.id)

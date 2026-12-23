@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.*
 import com.example.data.repository.PosRepository
 import com.example.util.DeviceInfoHelper
+import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.formatQueueCode
 import com.example.util.generateInvoiceNumber
@@ -410,7 +411,9 @@ class PosViewModel(
         notes: String,
         dueDateText: String,
         items: List<TransactionLineItem>,
-        cashbox: Cashbox?
+        cashbox: Cashbox?,
+        sourceInvoice: ProductTransaction? = null,
+        returnKind: String = ""
     ) {
         if (items.isEmpty()) {
             showMessage("Pilih minimal satu produk")
@@ -418,29 +421,58 @@ class PosViewModel(
         }
         val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
         val products = (productsState.value as? UiState.Success)?.data.orEmpty()
-        val stockError = StockValidationHelper.validateOutgoingItems(txType, items, products)
-        if (stockError != null) {
-            showMessage(stockError)
+        val allTransactions = (productTransactionsState.value as? UiState.Success)?.data.orEmpty()
+
+        val validationError = if (txType == "RETUR_PENJUALAN") {
+            val effectiveKind = returnKind.ifBlank { SalesReturnHelper.RETURN_KIND_BARANG }
+            SalesReturnHelper.validateSalesReturnAgainstInvoice(
+                invoice = sourceInvoice,
+                returnItems = items,
+                allTransactions = allTransactions,
+                products = products,
+                returnKind = effectiveKind
+            )
+        } else {
+            StockValidationHelper.validateOutgoingItems(txType, items, products)
+        }
+        if (validationError != null) {
+            showMessage(validationError)
             return
         }
+
         val operators = (operatorsState.value as? UiState.Success)?.data.orEmpty()
         val activeOp = _registerState.value.activeOperator ?: operators.firstOrNull { it.active }
         val total = items.sumOf { it.subtotal }
+        val effectiveReturnKind = if (txType == "RETUR_PENJUALAN") {
+            returnKind.ifBlank { SalesReturnHelper.RETURN_KIND_BARANG }
+        } else ""
+        val effectiveNotes = if (txType == "RETUR_PENJUALAN" && sourceInvoice != null) {
+            val prefix = "Nota: ${sourceInvoice.invoiceNumber} (${SalesReturnHelper.returnKindLabel(effectiveReturnKind)})"
+            if (notes.isBlank()) prefix else "$prefix • ${notes.trim()}"
+        } else {
+            notes
+        }
 
         val tx = ProductTransaction(
             invoiceNumber = generateInvoiceNumber(txType),
             txType = txType,
-            contactId = contactId,
-            contactName = contactName.ifBlank { "Umum" },
-            contactPhone = contactPhone,
+            contactId = if (txType == "RETUR_PENJUALAN" && sourceInvoice != null) sourceInvoice.contactId else contactId,
+            contactName = (if (txType == "RETUR_PENJUALAN" && sourceInvoice != null) sourceInvoice.contactName else contactName).ifBlank { "Umum" },
+            contactPhone = if (txType == "RETUR_PENJUALAN" && sourceInvoice != null) sourceInvoice.contactPhone else contactPhone,
             operatorName = activeOp?.name ?: "Owner",
             cashboxId = cashbox?.id ?: "",
             cashboxName = cashbox?.name ?: "",
+            priceTierName = if (txType == "RETUR_PENJUALAN") effectiveReturnKind else "Reguler",
+            discountName = if (txType == "RETUR_PENJUALAN") (sourceInvoice?.invoiceNumber ?: "") else "",
             paymentMethod = paymentMethod,
             subtotal = total,
             totalAmount = total,
-            paidAmount = if (paymentMethod == "TEMPO") paidAmount else total,
-            notes = notes,
+            paidAmount = when {
+                txType == "RETUR_PENJUALAN" && effectiveReturnKind == SalesReturnHelper.RETURN_KIND_BARANG -> 0.0
+                paymentMethod == "TEMPO" -> paidAmount
+                else -> total
+            },
+            notes = effectiveNotes,
             items = items,
             epochMillis = System.currentTimeMillis()
         )
