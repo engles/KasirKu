@@ -358,7 +358,7 @@ fun ReportsAndSettingsHubScreen(
                 MenuHubTile("Laporan Harian", "Ringkasan penjualan & biaya hari ini", Icons.Filled.Today, onClick = { onOpenReports("HARIAN") })
             }
             MenuHubTile(
-                "Item Paling Sering Terjual",
+                "Produk Terlaris",
                 "Peringkat produk terlaris berdasarkan jumlah & frekuensi transaksi",
                 Icons.AutoMirrored.Filled.TrendingUp,
                 onClick = { onOpenReports("PRODUK_TERLARIS") }

@@ -183,7 +183,7 @@ fun ReportsScreen(
                 title = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
                     "ARUS_KAS" -> "Laporan Arus Kas"
-                    "PRODUK_TERLARIS" -> "Item Paling Sering Terjual"
+                    "PRODUK_TERLARIS" -> "Produk Terlaris"
                     else -> "Laporan Umum"
                 },
                 subtitle = when (activeTab) {
@@ -233,7 +233,7 @@ fun ReportsScreen(
                                     }
                                 }
                                 "PRODUK_TERLARIS" -> buildString {
-                                    appendLine("LAPORAN ITEM PALING SERING TERJUAL ($bestSellerPeriod) - ${store.storeName}")
+                                    appendLine("LAPORAN PRODUK TERLARIS ($bestSellerPeriod) - ${store.storeName}")
                                     appendLine("Tanggal Cetak,${formatDateTime(System.currentTimeMillis())}")
                                     appendLine()
                                     appendLine("Peringkat,Nama Produk,Frekuensi Transaksi,Total Terjual,Total Omzet,Estimasi Laba")
@@ -592,7 +592,7 @@ fun ReportsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Paling Sering Terjual #1",
+                                    text = "Produk Terlaris #1",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.Bold
@@ -1183,7 +1183,7 @@ fun ReportsScreen(
                     onClick = {
                         val csv = if (activeTab == "PRODUK_TERLARIS") {
                             buildString {
-                                appendLine("LAPORAN ITEM PALING SERING TERJUAL ($bestSellerPeriod) - ${store.storeName}")
+                                appendLine("LAPORAN PRODUK TERLARIS ($bestSellerPeriod) - ${store.storeName}")
                                 appendLine("Peringkat,Nama Produk,Frekuensi Transaksi,Total Terjual,Total Omzet,Estimasi Laba")
                                 bestSellers.forEachIndexed { idx, stat ->
                                     appendLine("${idx + 1},\"${stat.productName.replace("\"", "\"\"")}\",${stat.transactionCount},${stat.totalQuantity},${stat.totalRevenue.toLong()},${stat.estimatedProfit.toLong()}")

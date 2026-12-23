@@ -23,6 +23,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
+import com.example.data.model.TransactionLineItem
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -61,8 +62,14 @@ object DailySalesPdfHelper {
     const val A4_WIDTH_PT = 595
     const val A4_HEIGHT_PT = 842
     private const val MARGIN = 36f
-    private const val FIRST_PAGE_ROWS = 16
-    private const val NEXT_PAGE_ROWS = 28
+    private const val PAGE_BOTTOM_Y = A4_HEIGHT_PT - 42f
+    private const val FIRST_PAGE_START_Y = 238f
+    private const val NEXT_PAGE_START_Y = 78f
+    private const val NOTA_HEADER_ROW_H = 22f
+    private const val NOTA_ITEM_ROW_H = 15f
+    private const val NOTA_BLOCK_BOTTOM_PAD = 4f
+    private const val ITEM_ROW_H = 22f
+    private const val NEXT_PAGE_ITEM_ROWS = 28
 
     fun summarizeDailySales(
         transactions: List<ProductTransaction>,
@@ -187,61 +194,141 @@ object DailySalesPdfHelper {
             )
     }
 
+    private data class NotaPageEntry(
+        val tx: ProductTransaction,
+        val notaNumber: Int,
+        val isContinuation: Boolean,
+        val itemsSlice: List<TransactionLineItem>
+    )
+
     private data class A4PagePlan(
         val showNotaSection: Boolean,
-        val notaRows: List<ProductTransaction>,
-        val notaStartNumber: Int,
+        val notaEntries: List<NotaPageEntry>,
         val showGrandTotal: Boolean,
         val itemRows: List<BestSellingProductStat>,
         val itemStartNumber: Int,
         val showItemHeader: Boolean
     )
 
-    internal fun paginateSalesRows(sales: List<ProductTransaction>): List<List<ProductTransaction>> {
-        if (sales.isEmpty()) return listOf(emptyList())
-        val pages = mutableListOf<List<ProductTransaction>>()
-        pages.add(sales.take(FIRST_PAGE_ROWS))
-        var offset = FIRST_PAGE_ROWS
-        while (offset < sales.size) {
-            val end = (offset + NEXT_PAGE_ROWS).coerceAtMost(sales.size)
-            pages.add(sales.subList(offset, end))
-            offset = end
-        }
-        return pages
-    }
+    internal fun buildA4PagePlansForTest(summary: DailySalesSummary): Int = buildA4PagePlans(summary).size
 
     private fun buildA4PagePlans(summary: DailySalesSummary): List<A4PagePlan> {
-        val notaPages = paginateSalesRows(summary.sales)
         val plans = mutableListOf<A4PagePlan>()
-        var rowStart = 1
-        notaPages.forEachIndexed { idx, rows ->
-            val isLastNotaPage = idx == notaPages.lastIndex
+        var currentEntries = mutableListOf<NotaPageEntry>()
+        var y = FIRST_PAGE_START_Y
+
+        if (summary.sales.isEmpty()) {
             plans.add(
                 A4PagePlan(
                     showNotaSection = true,
-                    notaRows = rows,
-                    notaStartNumber = rowStart,
-                    showGrandTotal = isLastNotaPage && summary.sales.isNotEmpty(),
+                    notaEntries = emptyList(),
+                    showGrandTotal = false,
                     itemRows = emptyList(),
                     itemStartNumber = 1,
                     showItemHeader = false
                 )
             )
-            rowStart += rows.size
+            y = FIRST_PAGE_START_Y + 28f
+        } else {
+            summary.sales.forEachIndexed { idx, tx ->
+                val notaNumber = idx + 1
+                val items = tx.items
+                if (items.isEmpty()) {
+                    if (y + NOTA_HEADER_ROW_H > PAGE_BOTTOM_Y && currentEntries.isNotEmpty()) {
+                        plans.add(
+                            A4PagePlan(
+                                showNotaSection = true,
+                                notaEntries = currentEntries,
+                                showGrandTotal = false,
+                                itemRows = emptyList(),
+                                itemStartNumber = 1,
+                                showItemHeader = false
+                            )
+                        )
+                        currentEntries = mutableListOf()
+                        y = NEXT_PAGE_START_Y
+                    }
+                    currentEntries.add(NotaPageEntry(tx, notaNumber, false, emptyList()))
+                    y += NOTA_HEADER_ROW_H
+                } else {
+                    var itemOffset = 0
+                    var isContinuation = false
+                    while (itemOffset < items.size) {
+                        val minRequired = NOTA_HEADER_ROW_H + NOTA_ITEM_ROW_H + NOTA_BLOCK_BOTTOM_PAD
+                        if (PAGE_BOTTOM_Y - y < minRequired && currentEntries.isNotEmpty()) {
+                            plans.add(
+                                A4PagePlan(
+                                    showNotaSection = true,
+                                    notaEntries = currentEntries,
+                                    showGrandTotal = false,
+                                    itemRows = emptyList(),
+                                    itemStartNumber = 1,
+                                    showItemHeader = false
+                                )
+                            )
+                            currentEntries = mutableListOf()
+                            y = NEXT_PAGE_START_Y
+                        }
+                        val avail = PAGE_BOTTOM_Y - y
+                        val maxItemsHere = ((avail - NOTA_HEADER_ROW_H - NOTA_BLOCK_BOTTOM_PAD) / NOTA_ITEM_ROW_H)
+                            .toInt()
+                            .coerceAtLeast(1)
+                        val end = (itemOffset + maxItemsHere).coerceAtMost(items.size)
+                        val slice = items.subList(itemOffset, end)
+                        currentEntries.add(NotaPageEntry(tx, notaNumber, isContinuation, slice))
+                        y += NOTA_HEADER_ROW_H + slice.size * NOTA_ITEM_ROW_H + NOTA_BLOCK_BOTTOM_PAD
+                        itemOffset = end
+                        isContinuation = true
+                    }
+                }
+            }
+
+            val grandTotalHeight = 90f
+            if (y + grandTotalHeight <= PAGE_BOTTOM_Y) {
+                plans.add(
+                    A4PagePlan(
+                        showNotaSection = true,
+                        notaEntries = currentEntries,
+                        showGrandTotal = true,
+                        itemRows = emptyList(),
+                        itemStartNumber = 1,
+                        showItemHeader = false
+                    )
+                )
+                y += grandTotalHeight
+            } else {
+                plans.add(
+                    A4PagePlan(
+                        showNotaSection = true,
+                        notaEntries = currentEntries,
+                        showGrandTotal = false,
+                        itemRows = emptyList(),
+                        itemStartNumber = 1,
+                        showItemHeader = false
+                    )
+                )
+                plans.add(
+                    A4PagePlan(
+                        showNotaSection = false,
+                        notaEntries = emptyList(),
+                        showGrandTotal = true,
+                        itemRows = emptyList(),
+                        itemStartNumber = 1,
+                        showItemHeader = false
+                    )
+                )
+                y = MARGIN + 20f + grandTotalHeight
+            }
         }
 
         val items = summary.itemSales
         if (items.isNotEmpty()) {
             val lastIdx = plans.lastIndex
             val lastPlan = plans[lastIdx]
-            val estimatedEndY = if (lastIdx == 0) {
-                205f + lastPlan.notaRows.size * 22f + (if (lastPlan.showGrandTotal) 84f else 28f)
-            } else {
-                60f + lastPlan.notaRows.size * 22f + (if (lastPlan.showGrandTotal) 84f else 0f)
-            }
-            val availableForItems = (A4_HEIGHT_PT - 42f) - estimatedEndY
-            val maxInlineItems = ((availableForItems - 42f) / 22f).toInt().coerceAtLeast(0)
+            val availableForItems = PAGE_BOTTOM_Y - y
+            val maxInlineItems = ((availableForItems - 42f) / ITEM_ROW_H).toInt().coerceAtLeast(0)
 
+            var offset = 0
             if (maxInlineItems > 0) {
                 val inlineItems = items.take(maxInlineItems)
                 plans[lastIdx] = lastPlan.copy(
@@ -249,39 +336,21 @@ object DailySalesPdfHelper {
                     itemStartNumber = 1,
                     showItemHeader = true
                 )
-                var offset = inlineItems.size
-                while (offset < items.size) {
-                    val end = (offset + NEXT_PAGE_ROWS).coerceAtMost(items.size)
-                    plans.add(
-                        A4PagePlan(
-                            showNotaSection = false,
-                            notaRows = emptyList(),
-                            notaStartNumber = 1,
-                            showGrandTotal = false,
-                            itemRows = items.subList(offset, end),
-                            itemStartNumber = offset + 1,
-                            showItemHeader = true
-                        )
+                offset = inlineItems.size
+            }
+            while (offset < items.size) {
+                val end = (offset + NEXT_PAGE_ITEM_ROWS).coerceAtMost(items.size)
+                plans.add(
+                    A4PagePlan(
+                        showNotaSection = false,
+                        notaEntries = emptyList(),
+                        showGrandTotal = false,
+                        itemRows = items.subList(offset, end),
+                        itemStartNumber = offset + 1,
+                        showItemHeader = true
                     )
-                    offset = end
-                }
-            } else {
-                var offset = 0
-                while (offset < items.size) {
-                    val end = (offset + NEXT_PAGE_ROWS).coerceAtMost(items.size)
-                    plans.add(
-                        A4PagePlan(
-                            showNotaSection = false,
-                            notaRows = emptyList(),
-                            notaStartNumber = 1,
-                            showGrandTotal = false,
-                            itemRows = items.subList(offset, end),
-                            itemStartNumber = offset + 1,
-                            showItemHeader = true
-                        )
-                    )
-                    offset = end
-                }
+                )
+                offset = end
             }
         }
         return plans
@@ -616,7 +685,23 @@ object DailySalesPdfHelper {
             y += 20f
         }
 
-        val rowH = 22f
+        val rowH = NOTA_HEADER_ROW_H
+        val notaHeaderBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EEF5F1")
+        }
+        val cellBoldPaint = Paint(cellPaint).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val itemSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#354740")
+            textSize = 7.8f
+        }
+        val itemSubRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#354740")
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            textAlign = Paint.Align.RIGHT
+        }
 
         if (plan.showNotaSection) {
             val headerRect = RectF(MARGIN, y, pageW - MARGIN, y + rowH)
@@ -642,7 +727,7 @@ object DailySalesPdfHelper {
             canvas.drawText("Total", colTotalRight, headerTextY, tableHeaderRightPaint)
             y += rowH
 
-            if (plan.notaRows.isEmpty()) {
+            if (plan.notaEntries.isEmpty()) {
                 y += 24f
                 canvas.drawText(
                     "Tidak ada transaksi penjualan tercatat pada tanggal ${formatDateOnly(summary.dateMillis)}.",
@@ -651,54 +736,88 @@ object DailySalesPdfHelper {
                     metaPaint
                 )
             } else {
-                plan.notaRows.forEachIndexed { idx, tx ->
-                    if (idx % 2 == 1) {
-                        canvas.drawRect(MARGIN, y, pageW - MARGIN, y + rowH, zebraBgPaint)
-                    }
+                plan.notaEntries.forEach { entry ->
+                    val tx = entry.tx
+                    canvas.drawRect(MARGIN, y, pageW - MARGIN, y + rowH, notaHeaderBgPaint)
                     val rowTextY = y + 14.5f
                     val itemQty = tx.items.sumOf { it.quantity }
-                    canvas.drawText("${plan.notaStartNumber + idx}", colNo, rowTextY, cellPaint)
+                    val invLabel = if (entry.isContinuation) "${tx.invoiceNumber} (lanj.)" else tx.invoiceNumber
+                    canvas.drawText("${entry.notaNumber}", colNo, rowTextY, cellBoldPaint)
                     canvas.drawText(formatTimeOnly(tx.epochMillis), colTime, rowTextY, cellPaint)
-                    canvas.drawText(ellipsize(tx.invoiceNumber, cellPaint, 104f), colInv, rowTextY, cellPaint)
+                    canvas.drawText(ellipsize(invLabel, cellBoldPaint, 104f), colInv, rowTextY, cellBoldPaint)
                     canvas.drawText(ellipsize(tx.contactName.ifBlank { "Umum" }, cellPaint, 84f), colCust, rowTextY, cellPaint)
                     canvas.drawText(ellipsize(tx.operatorName.ifBlank { "Owner" }, cellPaint, 70f), colKasir, rowTextY, cellPaint)
                     canvas.drawText(ellipsize(tx.paymentMethod, cellPaint, 54f), colMethod, rowTextY, cellPaint)
-                    canvas.drawText("$itemQty", colQty, rowTextY, cellRightPaint)
-                    canvas.drawText(formatRupiah(tx.totalAmount), colTotalRight, rowTextY, cellRightPaint)
+                    canvas.drawText(if (entry.isContinuation) "-" else "$itemQty", colQty, rowTextY, cellRightPaint)
+                    canvas.drawText(
+                        if (entry.isContinuation) "-" else formatRupiah(tx.totalAmount),
+                        colTotalRight,
+                        rowTextY,
+                        cellRightPaint
+                    )
                     y += rowH
+
+                    if (entry.itemsSlice.isNotEmpty()) {
+                        val itemBulletX = MARGIN + 34f
+                        val itemQtyPriceRight = MARGIN + 432f
+                        entry.itemsSlice.forEach { lineItem ->
+                            val subTextY = y + 11f
+                            val lineSub = if (lineItem.subtotal > 0.0) lineItem.subtotal else lineItem.unitPrice * lineItem.quantity
+                            canvas.drawText(
+                                ellipsize("• ${lineItem.productName.ifBlank { "Produk" }}", itemSubPaint, 265f),
+                                itemBulletX,
+                                subTextY,
+                                itemSubPaint
+                            )
+                            canvas.drawText(
+                                "${lineItem.quantity} x ${formatRupiah(lineItem.unitPrice)}",
+                                itemQtyPriceRight,
+                                subTextY,
+                                itemSubRightPaint
+                            )
+                            canvas.drawText(
+                                formatRupiah(lineSub),
+                                colTotalRight,
+                                subTextY,
+                                itemSubRightPaint
+                            )
+                            y += NOTA_ITEM_ROW_H
+                        }
+                        y += NOTA_BLOCK_BOTTOM_PAD
+                    }
                     canvas.drawLine(MARGIN, y, pageW - MARGIN, y, dividerPaint)
                 }
             }
+        }
 
-            if (plan.showGrandTotal) {
-                y += 12f
-                val totalBoxRect = RectF(pageW - MARGIN - 245f, y, pageW - MARGIN, y + 66f)
-                canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBgPaint)
-                canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBorderPaint)
-                val labelX = totalBoxRect.left + 12f
-                val valX = totalBoxRect.right - 12f
-                canvas.drawText("Subtotal Penjualan", labelX, y + 18f, metaPaint)
-                canvas.drawText(formatRupiah(summary.totalSubtotal), valX, y + 18f, cellRightPaint)
-                canvas.drawText("Diskon & Pajak", labelX, y + 34f, metaPaint)
-                canvas.drawText(
-                    "-${formatRupiah(summary.totalDiscount)} / +${formatRupiah(summary.totalTax)}",
-                    valX,
-                    y + 34f,
-                    cellRightPaint
-                )
-                val boldTotalPaint = Paint(titlePaint).apply {
-                    color = Color.parseColor("#0B4F3F")
-                    textSize = 11f
-                }
-                val boldTotalValPaint = Paint(cellRightPaint).apply {
-                    color = Color.parseColor("#0B4F3F")
-                    textSize = 11f
-                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                }
-                canvas.drawText("TOTAL PENJUALAN", labelX, y + 54f, boldTotalPaint)
-                canvas.drawText(formatRupiah(summary.totalSales), valX, y + 54f, boldTotalValPaint)
-                y += 78f
+        if (plan.showGrandTotal) {
+            y += 12f
+            val totalBoxRect = RectF(pageW - MARGIN - 245f, y, pageW - MARGIN, y + 66f)
+            canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBgPaint)
+            canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBorderPaint)
+            val labelX = totalBoxRect.left + 12f
+            val valX = totalBoxRect.right - 12f
+            canvas.drawText("Subtotal Penjualan", labelX, y + 18f, metaPaint)
+            canvas.drawText(formatRupiah(summary.totalSubtotal), valX, y + 18f, cellRightPaint)
+            canvas.drawText("Diskon & Pajak", labelX, y + 34f, metaPaint)
+            canvas.drawText(
+                "-${formatRupiah(summary.totalDiscount)} / +${formatRupiah(summary.totalTax)}",
+                valX,
+                y + 34f,
+                cellRightPaint
+            )
+            val boldTotalPaint = Paint(titlePaint).apply {
+                color = Color.parseColor("#0B4F3F")
+                textSize = 11f
             }
+            val boldTotalValPaint = Paint(cellRightPaint).apply {
+                color = Color.parseColor("#0B4F3F")
+                textSize = 11f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            canvas.drawText("TOTAL PENJUALAN", labelX, y + 54f, boldTotalPaint)
+            canvas.drawText(formatRupiah(summary.totalSales), valX, y + 54f, boldTotalValPaint)
+            y += 78f
         }
 
         if (plan.itemRows.isNotEmpty()) {

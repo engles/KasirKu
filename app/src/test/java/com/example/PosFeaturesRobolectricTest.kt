@@ -336,6 +336,28 @@ class PosFeaturesRobolectricTest {
         assertEquals("Produk Harian 25", itemOverflowSummary.itemSales.first().productName)
         val itemOverflowBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(itemOverflowSummary, store, scale = 1.0f)
         assertEquals(2, itemOverflowBitmaps.size)
+
+        val tenNotasFiveItems = (1..10).map { nIdx ->
+            ProductTransaction(
+                invoiceNumber = "INV-DETAIL-$nIdx",
+                txType = "PENJUALAN",
+                paymentMethod = "TUNAI",
+                totalAmount = 50000.0,
+                epochMillis = now + nIdx * 100L,
+                items = (1..5).map { iIdx ->
+                    TransactionLineItem(
+                        productId = "p_${nIdx}_$iIdx",
+                        productName = "Barang Nota $nIdx-$iIdx",
+                        unitPrice = 10000.0,
+                        quantity = 1L,
+                        subtotal = 10000.0
+                    )
+                }
+            )
+        }
+        val detailSummary = DailySalesPdfHelper.summarizeDailySales(tenNotasFiveItems, now)
+        val detailBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(detailSummary, store, scale = 1.0f)
+        assertTrue(detailBitmaps.size >= 2)
     }
 
     @Test
