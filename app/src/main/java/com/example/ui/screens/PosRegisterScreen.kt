@@ -556,9 +556,9 @@ fun PosRegisterScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("pos_bayar_button")
                         ) {
+                            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Bayar", fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -828,9 +828,9 @@ private fun CartItemsBottomSheet(
                         .height(50.dp)
                         .testTag("cart_to_payment_button")
                 ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text("Bayar", fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
@@ -904,18 +904,113 @@ private fun PaymentFormDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Form Pembayaran",
+                            text = "Pembayaran",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "$totalQty item • Total ${formatRupiah(totals.grandTotal)}",
+                            text = "$totalQty item",
                             style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Tutup Form Pembayaran")
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup Pembayaran")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                text = "Subtotal",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = formatRupiah(totals.subtotal),
+                                style = MaterialTheme.typography.titleLarge.merge(MonoNumberStyle),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (totals.discountAmount > 0) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = "Diskon",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "-${formatRupiah(totals.discountAmount)}",
+                                    style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (totals.taxAmount > 0) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = "Pajak (${store.taxPercent.toInt()}%)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = formatRupiah(totals.taxAmount),
+                                    style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (totals.discountAmount > 0 || totals.taxAmount > 0) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = "Total",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = formatRupiah(totals.grandTotal),
+                                    style = MaterialTheme.typography.titleLarge.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                text = "Bayar",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = formatRupiah(paidNumeric),
+                                style = MaterialTheme.typography.titleLarge.merge(MonoNumberStyle),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (paymentMethod != "TEMPO") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = "Kembalian",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = formatRupiah(change),
+                                    style = MaterialTheme.typography.titleLarge.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1092,47 +1187,6 @@ private fun PaymentFormDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Subtotal")
-                            Text(formatRupiah(totals.subtotal), style = MonoNumberStyle)
-                        }
-                        if (totals.discountAmount > 0) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Diskon")
-                                Text("-${formatRupiah(totals.discountAmount)}", style = MonoNumberStyle)
-                            }
-                        }
-                        if (totals.taxAmount > 0) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Pajak (${store.taxPercent.toInt()}%)")
-                                Text(formatRupiah(totals.taxAmount), style = MonoNumberStyle)
-                            }
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("TOTAL", fontWeight = FontWeight.Bold)
-                            Text(
-                                formatRupiah(totals.grandTotal),
-                                style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (paymentMethod == "TUNAI") {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Kembalian")
-                                Text(formatRupiah(change), style = MonoNumberStyle)
-                            }
-                        }
-                    }
-                }
-
                 if (hasStockIssue) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
@@ -1156,7 +1210,9 @@ private fun PaymentFormDialog(
                     modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_checkout_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Selesaikan Transaksi & Cetak Nota", fontWeight = FontWeight.Bold)
+                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bayar", fontWeight = FontWeight.Bold)
                 }
             }
         }
