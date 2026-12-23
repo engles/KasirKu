@@ -9,11 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -37,7 +40,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.data.model.Operator
+import com.example.data.model.StoreProfile
 import com.example.ui.theme.MonoNumberStyle
+import com.example.util.PinSecurityHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,12 +180,21 @@ fun SummaryMetricCard(
 
 @Composable
 fun PinLockOverlay(
-    expectedPin: String,
-    storeName: String,
-    onUnlock: () -> Unit
+    operators: List<Operator>,
+    activeOperator: Operator?,
+    store: StoreProfile,
+    onUnlock: (Operator?) -> Unit
 ) {
-    var pinInput by remember { mutableStateOf("") }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val activeOps = remember(operators) { operators.filter { it.active } }
+    var selectedOpId by remember(activeOperator?.id, activeOps, store.pinHash) {
+        mutableStateOf(
+            PinSecurityHelper.defaultLockOperator(activeOps, activeOperator, store)?.id ?: ""
+        )
+    }
+    val selectedOp = activeOps.firstOrNull { it.id == selectedOpId } ?: activeOperator
+    val expectedPin = PinSecurityHelper.effectivePinForOperator(selectedOp, store)
+    var pinInput by remember(selectedOpId) { mutableStateOf("") }
+    var errorMsg by remember(selectedOpId) { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -206,16 +221,48 @@ fun PinLockOverlay(
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = storeName,
+                text = store.storeName,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Masukkan PIN Kasir untuk membuka aplikasi",
+                text = if (selectedOp != null) {
+                    "Masukkan PIN ${selectedOp.name} (${selectedOp.role})"
+                } else {
+                    "Masukkan PIN Keamanan untuk membuka aplikasi"
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(20.dp))
+
+            if (activeOps.size > 1) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    activeOps.forEach { op ->
+                        val opHasPin = PinSecurityHelper.effectivePinForOperator(op, store).isNotBlank()
+                        FilterChip(
+                            selected = selectedOp?.id == op.id,
+                            onClick = { selectedOpId = op.id },
+                            label = { Text("${op.name}${if (!opHasPin) " (Tanpa PIN)" else ""}") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Badge,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
             OutlinedTextField(
                 value = pinInput,
                 onValueChange = {
@@ -224,32 +271,51 @@ fun PinLockOverlay(
                         errorMsg = null
                     }
                 },
-                label = { Text("PIN Keamanan") },
+                label = {
+                    Text(
+                        if (selectedOp != null && selectedOp.pinCode.isNotBlank()) {
+                            "PIN User ${selectedOp.name}"
+                        } else {
+                            "PIN Keamanan"
+                        }
+                    )
+                },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 singleLine = true,
+                enabled = expectedPin.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 320.dp)
                     .testTag("pin_lock_input")
             )
-            if (errorMsg != null) {
+            if (expectedPin.isBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "User ini belum memiliki PIN. Pilih user yang sudah memiliki PIN.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+            } else if (errorMsg != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = errorMsg ?: "",
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = {
-                    if (pinInput == expectedPin) {
-                        onUnlock()
+                    if (PinSecurityHelper.verifyPin(pinInput, selectedOp, store)) {
+                        onUnlock(selectedOp)
                     } else {
-                        errorMsg = "PIN salah. Silakan coba lagi."
+                        errorMsg = "PIN untuk ${selectedOp?.name ?: "user"} salah. Silakan coba lagi."
                     }
                 },
+                enabled = expectedPin.isNotBlank() && pinInput.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 320.dp)
@@ -260,6 +326,72 @@ fun PinLockOverlay(
             }
         }
     }
+}
+
+@Composable
+fun OperatorPinPromptDialog(
+    targetOperator: Operator,
+    expectedPin: String,
+    onDismiss: () -> Unit,
+    onVerified: () -> Unit
+) {
+    var pinInput by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Verifikasi PIN User", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Masukkan PIN untuk beralih ke ${targetOperator.name} (${targetOperator.role}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = {
+                        if (it.length <= 8 && it.all { ch -> ch.isDigit() }) {
+                            pinInput = it
+                            errorMsg = null
+                        }
+                    },
+                    label = { Text("PIN ${targetOperator.name}") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("operator_switch_pin_input")
+                )
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg ?: "",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (pinInput == expectedPin) {
+                        onVerified()
+                    } else {
+                        errorMsg = "PIN salah. Coba lagi."
+                    }
+                },
+                enabled = pinInput.isNotEmpty(),
+                modifier = Modifier.testTag("operator_switch_pin_confirm")
+            ) {
+                Text("Buka Akses")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }
 
 @Composable

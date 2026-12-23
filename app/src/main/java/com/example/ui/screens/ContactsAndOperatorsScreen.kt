@@ -14,14 +14,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.Customer
 import com.example.data.model.Operator
 import com.example.data.model.PriceTier
+import com.example.data.model.StoreProfile
 import com.example.data.model.Supplier
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KasirTopBar
+import com.example.ui.components.OperatorPinPromptDialog
 import com.example.ui.theme.LossRed
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
@@ -36,11 +39,15 @@ fun ContactsAndOperatorsScreen(
     val suppliersState by viewModel.suppliersState.collectAsStateWithLifecycle()
     val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
     val tiersState by viewModel.priceTiersState.collectAsStateWithLifecycle()
+    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val registerState by viewModel.registerState.collectAsStateWithLifecycle()
 
     val customers = (customersState as? UiState.Success)?.data.orEmpty()
     val suppliers = (suppliersState as? UiState.Success)?.data.orEmpty()
     val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
     val tiers = (tiersState as? UiState.Success)?.data.orEmpty()
+    val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val activeOp = registerState.activeOperator ?: operators.firstOrNull { it.active }
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
@@ -49,6 +56,21 @@ fun ContactsAndOperatorsScreen(
     var showSupplierDialog by remember { mutableStateOf(false) }
     var editingOperator by remember { mutableStateOf<Operator?>(null) }
     var showOperatorDialog by remember { mutableStateOf(false) }
+    var pendingPinOperator by remember { mutableStateOf<Operator?>(null) }
+
+    pendingPinOperator?.let { target ->
+        val expected = if (target.pinCode.isNotBlank()) target.pinCode else store.pinHash
+        OperatorPinPromptDialog(
+            targetOperator = target,
+            expectedPin = expected,
+            onDismiss = { pendingPinOperator = null },
+            onVerified = {
+                viewModel.selectOperator(target)
+                viewModel.showMessage("Operator aktif: ${target.name}")
+                pendingPinOperator = null
+            }
+        )
+    }
 
     if (showCustomerDialog) {
         CustomerFormDialog(
@@ -242,15 +264,20 @@ fun ContactsAndOperatorsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(op.name, fontWeight = FontWeight.Bold)
                                         Text(
-                                            text = "Role: ${op.role} • ${if (op.active) "Aktif" else "Nonaktif"}",
+                                            text = "Role: ${op.role} • ${if (op.active) "Aktif" else "Nonaktif"} • ${if (op.pinCode.isNotBlank()) "PIN User Aktif" else "Tanpa PIN"}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Row {
                                         TextButton(onClick = {
-                                            viewModel.selectOperator(op)
-                                            viewModel.showMessage("Operator aktif: ${op.name}")
+                                            val requiredPin = if (op.pinCode.isNotBlank()) op.pinCode else if (store.pinEnabled) store.pinHash else ""
+                                            if (op.id != activeOp?.id && requiredPin.isNotBlank()) {
+                                                pendingPinOperator = op
+                                            } else {
+                                                viewModel.selectOperator(op)
+                                                viewModel.showMessage("Operator aktif: ${op.name}")
+                                            }
                                         }) {
                                             Text("Pakai")
                                         }
@@ -375,8 +402,9 @@ private fun OperatorFormDialog(
                 }
                 OutlinedTextField(
                     value = pinCode,
-                    onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) pinCode = it },
-                    label = { Text("PIN Operator (Opsional)") },
+                    onValueChange = { if (it.length <= 8 && it.all { c -> c.isDigit() }) pinCode = it },
+                    label = { Text("PIN Keamanan User (4-6 digit)") },
+                    visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()

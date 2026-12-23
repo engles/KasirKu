@@ -18,6 +18,7 @@ import com.example.data.model.Operator
 import com.example.data.model.StoreProfile
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MenuHubTile
+import com.example.ui.components.OperatorPinPromptDialog
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
 
@@ -29,7 +30,9 @@ private fun rememberRoleMenuContext(viewModel: PosViewModel): Triple<StoreProfil
 
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
     val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
-    val activeOp = registerState.activeOperator ?: operators.firstOrNull { it.active }
+    val activeOp = registerState.activeOperator?.let { sel ->
+        operators.firstOrNull { it.id == sel.id } ?: sel
+    } ?: operators.firstOrNull { it.active }
     val activeRole = activeOp?.role ?: "OWNER"
     val hidden = store.hiddenMenusForRole(activeRole)
     return Triple(store, activeOp, hidden)
@@ -40,9 +43,41 @@ private fun ActiveRoleChipBanner(
     viewModel: PosViewModel,
     activeOperator: Operator?
 ) {
+    val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
     val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
+    val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
     val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
     var showPicker by remember { mutableStateOf(false) }
+    var pendingPinOperator by remember { mutableStateOf<Operator?>(null) }
+
+    fun requestSelectOperator(op: Operator) {
+        if (op.id == activeOperator?.id) {
+            showPicker = false
+            return
+        }
+        val requiredPin = if (op.pinCode.isNotBlank()) op.pinCode else if (store.pinEnabled) store.pinHash else ""
+        if (requiredPin.isNotBlank()) {
+            showPicker = false
+            pendingPinOperator = op
+        } else {
+            viewModel.selectOperator(op)
+            showPicker = false
+        }
+    }
+
+    pendingPinOperator?.let { target ->
+        val expected = if (target.pinCode.isNotBlank()) target.pinCode else store.pinHash
+        OperatorPinPromptDialog(
+            targetOperator = target,
+            expectedPin = expected,
+            onDismiss = { pendingPinOperator = null },
+            onVerified = {
+                viewModel.selectOperator(target)
+                viewModel.showMessage("Operator aktif: ${target.name}")
+                pendingPinOperator = null
+            }
+        )
+    }
 
     if (showPicker) {
         AlertDialog(
@@ -53,20 +88,16 @@ private fun ActiveRoleChipBanner(
                     operators.filter { it.active }.forEach { op ->
                         ListItem(
                             headlineContent = { Text(op.name, fontWeight = FontWeight.SemiBold) },
-                            supportingContent = { Text("Role: ${op.role}") },
+                            supportingContent = {
+                                Text("Role: ${op.role}${if (op.pinCode.isNotBlank()) " • PIN User Aktif" else ""}")
+                            },
                             leadingContent = {
                                 RadioButton(
                                     selected = activeOperator?.id == op.id,
-                                    onClick = {
-                                        viewModel.selectOperator(op)
-                                        showPicker = false
-                                    }
+                                    onClick = { requestSelectOperator(op) }
                                 )
                             },
-                            modifier = Modifier.clickable {
-                                viewModel.selectOperator(op)
-                                showPicker = false
-                            }
+                            modifier = Modifier.clickable { requestSelectOperator(op) }
                         )
                     }
                     if (operators.none { it.active }) {

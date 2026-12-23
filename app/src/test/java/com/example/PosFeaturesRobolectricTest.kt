@@ -1,15 +1,22 @@
 package com.example
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppMenuCatalog
+import com.example.data.model.Operator
+import com.example.data.model.Product
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionLineItem
 import com.example.util.DeviceInfoHelper
+import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
+import com.example.util.StockValidationHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,5 +143,86 @@ class PosFeaturesRobolectricTest {
         assertEquals("Android", info.osName)
         assertTrue(info.osVersion.startsWith("Android"))
         assertTrue(info.sdkInt >= 1L)
+    }
+
+    @Test
+    fun `receipt image and pdf dimensions match 58mm and 80mm printer settings`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tx = ProductTransaction(
+            invoiceNumber = "INV-PAPER-01",
+            totalAmount = 25000.0,
+            paidAmount = 25000.0,
+            items = listOf(
+                TransactionLineItem(
+                    productName = "Es Teh Manis Jumbo",
+                    unitPrice = 25000.0,
+                    quantity = 1,
+                    subtotal = 25000.0
+                )
+            )
+        )
+        val store58 = StoreProfile(storeName = "KasirKu 58", printerPaperMm = 58L)
+        val store80 = StoreProfile(storeName = "KasirKu 80", printerPaperMm = 80L)
+
+        assertEquals(384, ReceiptSharePrinterHelper.paperWidthPx(store58))
+        assertEquals(576, ReceiptSharePrinterHelper.paperWidthPx(store80))
+
+        val img58 = ReceiptSharePrinterHelper.generateReceiptImageFile(context, tx, store58)
+        val img80 = ReceiptSharePrinterHelper.generateReceiptImageFile(context, tx, store80)
+        val bmp58 = BitmapFactory.decodeFile(img58.absolutePath)
+        val bmp80 = BitmapFactory.decodeFile(img80.absolutePath)
+        assertNotNull(bmp58)
+        assertNotNull(bmp80)
+        assertEquals(768, bmp58.width)
+        assertEquals(1152, bmp80.width)
+    }
+
+    @Test
+    fun `zero stock products are blocked on sales and purchase returns but allowed on restock`() {
+        val emptyProd = Product(id = "p0", name = "Air Mineral", stock = 0L, active = true)
+        val limitedProd = Product(id = "p2", name = "Roti Bakar", stock = 2L, active = true)
+
+        assertNotNull(StockValidationHelper.canAddProductToSale(emptyProd, 0L))
+        assertNull(StockValidationHelper.canAddProductToSale(limitedProd, 0L))
+        assertNull(StockValidationHelper.canAddProductToSale(limitedProd, 1L))
+        assertNotNull(StockValidationHelper.canAddProductToSale(limitedProd, 2L))
+
+        val emptyLine = listOf(
+            TransactionLineItem(productId = "p0", productName = "Air Mineral", quantity = 1L, unitPrice = 5000.0, subtotal = 5000.0)
+        )
+        val exceedLine = listOf(
+            TransactionLineItem(productId = "p2", productName = "Roti Bakar", quantity = 3L, unitPrice = 10000.0, subtotal = 30000.0)
+        )
+        val products = listOf(emptyProd, limitedProd)
+
+        assertNotNull(StockValidationHelper.validateOutgoingItems("PENJUALAN", emptyLine, products))
+        assertNotNull(StockValidationHelper.validateOutgoingItems("RETUR_PEMBELIAN", emptyLine, products))
+        assertNotNull(StockValidationHelper.validateOutgoingItems("PENJUALAN", exceedLine, products))
+
+        assertNull(StockValidationHelper.validateOutgoingItems("PEMBELIAN", emptyLine, products))
+        assertNull(StockValidationHelper.validateOutgoingItems("RETUR_PENJUALAN", emptyLine, products))
+    }
+
+    @Test
+    fun `pin security follows active user pin and falls back to store pin when blank`() {
+        val owner = Operator(id = "op1", name = "Owner", role = "OWNER", pinCode = "1111", active = true)
+        val kasir = Operator(id = "op2", name = "Kasir A", role = "KASIR", pinCode = "2222", active = true)
+        val gudangNoPin = Operator(id = "op3", name = "Gudang", role = "GUDANG", pinCode = "", active = true)
+        val store = StoreProfile(pinEnabled = true, pinHash = "9999")
+
+        assertTrue(PinSecurityHelper.shouldLockApp(store, listOf(owner, kasir), isUnlocked = false))
+        assertFalse(PinSecurityHelper.shouldLockApp(store, listOf(owner, kasir), isUnlocked = true))
+
+        assertEquals("1111", PinSecurityHelper.effectivePinForOperator(owner, store))
+        assertEquals("2222", PinSecurityHelper.effectivePinForOperator(kasir, store))
+        assertEquals("9999", PinSecurityHelper.effectivePinForOperator(gudangNoPin, store))
+
+        assertTrue(PinSecurityHelper.verifyPin("2222", kasir, store))
+        assertFalse(PinSecurityHelper.verifyPin("1111", kasir, store))
+        assertTrue(PinSecurityHelper.verifyPin("9999", gudangNoPin, store))
+
+        val storeNoFallback = StoreProfile(pinEnabled = true, pinHash = "")
+        assertTrue(PinSecurityHelper.shouldLockApp(storeNoFallback, listOf(kasir), isUnlocked = false))
+        assertEquals("", PinSecurityHelper.effectivePinForOperator(gudangNoPin, storeNoFallback))
     }
 }

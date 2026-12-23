@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.*
 import com.example.data.repository.PosRepository
 import com.example.util.DeviceInfoHelper
+import com.example.util.StockValidationHelper
 import com.example.util.formatQueueCode
 import com.example.util.generateInvoiceNumber
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -177,22 +178,29 @@ class PosViewModel(
         _registerState.update { it.copy(activeOperator = operator) }
     }
 
-    fun addProductToCart(product: Product) {
-        if (!product.active) {
-            showMessage("Produk ${product.name} sedang nonaktif")
-            return
+    fun addProductToCart(product: Product): Boolean {
+        val latestProducts = (productsState.value as? UiState.Success)?.data
+        val latestProduct = latestProducts?.firstOrNull { it.id == product.id } ?: product
+        val existingQty = _registerState.value.cart.firstOrNull { it.product.id == latestProduct.id }?.quantity ?: 0L
+        val error = StockValidationHelper.canAddProductToSale(latestProduct, existingQty)
+        if (error != null) {
+            showMessage(error)
+            return false
         }
         _registerState.update { state ->
-            val existing = state.cart.firstOrNull { it.product.id == product.id }
+            val existing = state.cart.firstOrNull { it.product.id == latestProduct.id }
             val nextCart = if (existing != null) {
                 state.cart.map {
-                    if (it.product.id == product.id) it.copy(quantity = it.quantity + 1) else it
+                    if (it.product.id == latestProduct.id) {
+                        it.copy(product = latestProduct, quantity = it.quantity + 1)
+                    } else it
                 }
             } else {
-                state.cart + CartItem(product = product, quantity = 1L)
+                state.cart + CartItem(product = latestProduct, quantity = 1L)
             }
             state.copy(cart = nextCart)
         }
+        return true
     }
 
     fun addProductByBarcode(barcodeOrSku: String): Boolean {
@@ -203,9 +211,12 @@ class PosViewModel(
             it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
         }
         return if (match != null) {
-            addProductToCart(match)
-            showMessage("Ditambahkan: ${match.name}")
-            true
+            if (addProductToCart(match)) {
+                showMessage("Ditambahkan: ${match.name}")
+                true
+            } else {
+                false
+            }
         } else {
             showMessage("Barcode '$code' tidak ditemukan di Data Produk")
             false
@@ -213,13 +224,32 @@ class PosViewModel(
     }
 
     fun updateCartQuantity(productId: String, newQty: Long) {
+        val latestProducts = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val currentItem = _registerState.value.cart.firstOrNull { it.product.id == productId } ?: return
+        val latestProduct = latestProducts.firstOrNull { it.id == productId } ?: currentItem.product
+
+        if (newQty <= 0L) {
+            _registerState.update { state ->
+                state.copy(cart = state.cart.filterNot { it.product.id == productId })
+            }
+            return
+        }
+        if (latestProduct.stock <= 0L) {
+            _registerState.update { state ->
+                state.copy(
+                    cart = state.cart.filterNot { it.product.id == productId },
+                    statusMessage = "Stok ${latestProduct.name} habis (0), dihapus dari keranjang"
+                )
+            }
+            return
+        }
+        val clampedQty = newQty.coerceAtMost(latestProduct.stock)
+        if (newQty > latestProduct.stock) {
+            showMessage("Maksimal stok ${latestProduct.name} adalah ${latestProduct.stock}")
+        }
         _registerState.update { state ->
-            val nextCart = if (newQty <= 0L) {
-                state.cart.filterNot { it.product.id == productId }
-            } else {
-                state.cart.map {
-                    if (it.product.id == productId) it.copy(quantity = newQty) else it
-                }
+            val nextCart = state.cart.map {
+                if (it.product.id == productId) it.copy(product = latestProduct, quantity = clampedQty) else it
             }
             state.copy(cart = nextCart)
         }
@@ -304,6 +334,11 @@ class PosViewModel(
                 subtotal = uPrice * item.quantity
             )
         }
+        val stockError = StockValidationHelper.validateOutgoingItems("PENJUALAN", lineItems, products)
+        if (stockError != null) {
+            showMessage(stockError)
+            return
+        }
 
         val effectivePaid = if (paymentMethod == "TEMPO") paidAmount.coerceAtMost(totals.grandTotal) else paidAmount
         val change = if (paymentMethod == "TUNAI") (effectivePaid - totals.grandTotal).coerceAtLeast(0.0) else 0.0
@@ -383,6 +418,11 @@ class PosViewModel(
         }
         val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
         val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val stockError = StockValidationHelper.validateOutgoingItems(txType, items, products)
+        if (stockError != null) {
+            showMessage(stockError)
+            return
+        }
         val operators = (operatorsState.value as? UiState.Success)?.data.orEmpty()
         val activeOp = _registerState.value.activeOperator ?: operators.firstOrNull { it.active }
         val total = items.sumOf { it.subtotal }
@@ -482,8 +522,27 @@ class PosViewModel(
         repository.deleteSupplier(id)
     }
 
-    fun saveOperator(operator: Operator) = launchMutation("Data operator tersimpan") {
-        repository.saveOperator(operator)
+    fun saveOperator(operator: Operator) {
+        viewModelScope.launch {
+            repository.saveOperator(operator).fold(
+                onSuccess = {
+                    _registerState.update { state ->
+                        val updatedActive = if (state.activeOperator?.id == operator.id && operator.id.isNotBlank()) {
+                            operator
+                        } else {
+                            state.activeOperator
+                        }
+                        state.copy(
+                            activeOperator = updatedActive,
+                            statusMessage = "Data operator tersimpan"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    showMessage("Gagal: ${err.localizedMessage ?: "Terjadi kesalahan"}")
+                }
+            )
+        }
     }
 
     fun deleteOperator(id: String) = launchMutation("Operator dihapus") {

@@ -9,6 +9,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.model.AppMenuCatalog
 import com.example.data.model.DeviceInfo
+import com.example.data.model.Operator
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionLineItem
@@ -61,8 +63,14 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
+    val registerState by viewModel.registerState.collectAsStateWithLifecycle()
     val devicesState by viewModel.devicesState.collectAsStateWithLifecycle()
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
+    val activeOp = registerState.activeOperator?.let { sel ->
+        operators.firstOrNull { it.id == sel.id } ?: sel
+    } ?: operators.firstOrNull { it.active }
     val devices = (devicesState as? UiState.Success)?.data.orEmpty()
     val currentDeviceSnapshot = remember(context) { DeviceInfoHelper.collectDeviceInfo(context) }
 
@@ -126,10 +134,15 @@ fun SettingsScreen(
     if (showPasswordDialog) {
         PasswordPinDialog(
             store = store,
+            operators = operators,
+            activeOperator = activeOp,
             onDismiss = { showPasswordDialog = false },
-            onSave = { enabled, pin ->
+            onSave = { enabled, fallbackPin, updatedOp ->
                 showPasswordDialog = false
-                viewModel.saveStoreProfile(store.copy(pinEnabled = enabled, pinHash = pin))
+                if (updatedOp != null) {
+                    viewModel.saveOperator(updatedOp)
+                }
+                viewModel.saveStoreProfile(store.copy(pinEnabled = enabled, pinHash = fallbackPin))
             }
         )
     }
@@ -372,10 +385,17 @@ fun SettingsScreen(
                 "Informasi Perangkat",
                 "${currentDeviceSnapshot.deviceType} • ${currentDeviceSnapshot.osVersion} (${devices.size} tersimpan)"
             ) { showDevicesDialog = true }
+            val pinSubtitle = if (store.pinEnabled) {
+                val opLabel = activeOp?.name ?: "User"
+                val source = if (activeOp?.pinCode?.isNotBlank() == true) "PIN User" else "PIN Cadangan"
+                "Kunci PIN Aktif • $opLabel ($source)"
+            } else {
+                "Nonaktif • Atur PIN keamanan per user"
+            }
             SettingsRowItem(
                 Icons.Filled.Lock,
-                "Pengaturan Password",
-                if (store.pinEnabled) "PIN Kunci Aktif" else "Nonaktif"
+                "Pengaturan Password / PIN",
+                pinSubtitle
             ) { showPasswordDialog = true }
 
             SettingsSectionLabel("Backup, Transfer & Reset")
@@ -517,35 +537,94 @@ private fun StoreProfileDialog(
 @Composable
 private fun PasswordPinDialog(
     store: StoreProfile,
+    operators: List<Operator>,
+    activeOperator: Operator?,
     onDismiss: () -> Unit,
-    onSave: (Boolean, String) -> Unit
+    onSave: (enabled: Boolean, fallbackPin: String, updatedOperator: Operator?) -> Unit
 ) {
+    val activeOps = remember(operators) { operators.filter { it.active } }
     var enabled by remember { mutableStateOf(store.pinEnabled) }
-    var pin by remember { mutableStateOf(store.pinHash) }
+    var selectedOpId by remember(activeOperator?.id, activeOps) {
+        mutableStateOf(activeOperator?.id ?: activeOps.firstOrNull()?.id ?: "")
+    }
+    val selectedOp = activeOps.firstOrNull { it.id == selectedOpId }
+    var userPin by remember(selectedOpId) { mutableStateOf(selectedOp?.pinCode ?: "") }
+    var fallbackPin by remember { mutableStateOf(store.pinHash) }
+
+    val anyOtherUserHasPin = activeOps.any { it.id != selectedOp?.id && it.pinCode.length >= 4 }
+    val canSave = !enabled || userPin.length >= 4 || fallbackPin.length >= 4 || anyOtherUserHasPin
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pengaturan Password / PIN") },
+        title = { Text("Pengaturan Password / PIN", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("Aktifkan Kunci PIN")
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
                 }
+
+                if (activeOps.isNotEmpty()) {
+                    Text("Pilih User untuk Diatur PIN:", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        activeOps.forEach { op ->
+                            FilterChip(
+                                selected = selectedOp?.id == op.id,
+                                onClick = { selectedOpId = op.id },
+                                label = { Text("${op.name} (${op.role})") }
+                            )
+                        }
+                    }
+
+                    if (selectedOp != null) {
+                        OutlinedTextField(
+                            value = userPin,
+                            onValueChange = { if (it.length <= 8 && it.all { c -> c.isDigit() }) userPin = it },
+                            label = { Text("PIN User ${selectedOp.name} (4-6 digit)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_user_pin_input")
+                        )
+                    }
+                }
+
                 OutlinedTextField(
-                    value = pin,
-                    onValueChange = { if (it.length <= 8 && it.all { c -> c.isDigit() }) pin = it },
-                    label = { Text("PIN (4-6 digit angka)") },
+                    value = fallbackPin,
+                    onValueChange = { if (it.length <= 8 && it.all { c -> c.isDigit() }) fallbackPin = it },
+                    label = { Text("PIN Cadangan Toko (jika user tanpa PIN)") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("settings_store_pin_input")
                 )
+
+                if (enabled && !canSave) {
+                    Text(
+                        text = "Isi minimal 4 digit PIN untuk user atau PIN cadangan toko.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(enabled, pin) },
-                enabled = !enabled || pin.length >= 4
+                onClick = {
+                    val updatedOp = selectedOp?.takeIf { userPin != it.pinCode }?.copy(pinCode = userPin)
+                    onSave(enabled, fallbackPin, updatedOp)
+                },
+                enabled = canSave
             ) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }

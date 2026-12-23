@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.*
+import com.example.util.StockValidationHelper
 import com.example.util.generateInvoiceNumber
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -369,6 +370,10 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             require(tx.items.isNotEmpty()) { "Daftar produk tidak boleh kosong" }
+            val stockError = StockValidationHelper.validateOutgoingItems(tx.txType, tx.items, currentProducts)
+            if (stockError != null) {
+                throw IllegalStateException(stockError)
+            }
             val batch = db.batch()
             val txRef = userDoc(uid).collection("product_transactions").document()
             path = txRef.path
@@ -383,15 +388,19 @@ class PosRepository(
 
             // 1. Update stock per product
             val productMap = currentProducts.associateBy { it.id }
+            val deltaByProductId = mutableMapOf<String, Long>()
             tx.items.forEach { line ->
-                val prod = productMap[line.productId]
+                val delta = when (tx.txType) {
+                    "PENJUALAN", "RETUR_PEMBELIAN" -> -line.quantity
+                    "PEMBELIAN", "RETUR_PENJUALAN" -> line.quantity
+                    else -> 0L
+                }
+                deltaByProductId[line.productId] = (deltaByProductId[line.productId] ?: 0L) + delta
+            }
+            deltaByProductId.forEach { (productId, totalDelta) ->
+                val prod = productMap[productId]
                 if (prod != null) {
-                    val delta = when (tx.txType) {
-                        "PENJUALAN", "RETUR_PEMBELIAN" -> -line.quantity
-                        "PEMBELIAN", "RETUR_PENJUALAN" -> line.quantity
-                        else -> 0L
-                    }
-                    val updatedStock = (prod.stock + delta).coerceAtLeast(0L)
+                    val updatedStock = (prod.stock + totalDelta).coerceAtLeast(0L)
                     val prodRef = userDoc(uid).collection("products").document(prod.id)
                     batch.update(
                         prodRef,

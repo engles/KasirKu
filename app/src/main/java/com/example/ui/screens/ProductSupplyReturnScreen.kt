@@ -255,6 +255,7 @@ private fun SupplyReturnFormDialog(
     ) -> Unit
 ) {
     val isSupplierFlow = txType == "PEMBELIAN" || txType == "RETUR_PEMBELIAN"
+    val requiresStock = txType == "RETUR_PEMBELIAN"
     var selectedContactId by remember { mutableStateOf("") }
     var selectedContactName by remember { mutableStateOf(if (isSupplierFlow) "Supplier Umum" else "Pelanggan Umum") }
     var selectedContactPhone by remember { mutableStateOf("") }
@@ -311,15 +312,26 @@ private fun SupplyReturnFormDialog(
                     DropdownMenu(expanded = showProductPicker, onDismissRequest = { showProductPicker = false }) {
                         products.forEach { p ->
                             val unitP = if (isSupplierFlow) p.buyPrice.takeIf { it > 0 } ?: p.sellPrice else p.sellPrice
+                            val currentSelectedQty = selectedLines.firstOrNull { it.productId == p.id }?.quantity ?: 0L
+                            val isBlockedByStock = requiresStock && (p.stock <= 0L || currentSelectedQty >= p.stock)
+                            val stockNote = if (requiresStock && p.stock <= 0L) "Stok Habis (0)" else "Stok ${p.stock}"
                             DropdownMenuItem(
-                                text = { Text("${p.name} - ${formatRupiah(unitP)} (Stok ${p.stock})") },
+                                text = {
+                                    Text(
+                                        text = "${p.name} - ${formatRupiah(unitP)} ($stockNote)",
+                                        color = if (isBlockedByStock) LossRed else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                enabled = !isBlockedByStock,
                                 onClick = {
                                     val idx = selectedLines.indexOfFirst { it.productId == p.id }
                                     if (idx >= 0) {
                                         val cur = selectedLines[idx]
                                         val newQ = cur.quantity + 1
-                                        selectedLines[idx] = cur.copy(quantity = newQ, subtotal = newQ * cur.unitPrice)
-                                    } else {
+                                        if (!requiresStock || newQ <= p.stock) {
+                                            selectedLines[idx] = cur.copy(quantity = newQ, subtotal = newQ * cur.unitPrice)
+                                        }
+                                    } else if (!requiresStock || p.stock > 0L) {
                                         selectedLines.add(
                                             TransactionLineItem(
                                                 productId = p.id,
@@ -340,6 +352,7 @@ private fun SupplyReturnFormDialog(
                 }
 
                 selectedLines.forEachIndexed { index, line ->
+                    val maxAvailable = products.firstOrNull { it.id == line.productId }?.stock ?: 0L
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -349,8 +362,31 @@ private fun SupplyReturnFormDialog(
                             Text(line.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                             Text("${line.quantity} x ${formatRupiah(line.unitPrice)}", style = MaterialTheme.typography.labelSmall)
                         }
-                        IconButton(onClick = { selectedLines.removeAt(index) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Hapus", tint = LossRed)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                if (line.quantity <= 1L) {
+                                    selectedLines.removeAt(index)
+                                } else {
+                                    val newQ = line.quantity - 1L
+                                    selectedLines[index] = line.copy(quantity = newQ, subtotal = newQ * line.unitPrice)
+                                }
+                            }) {
+                                Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val newQ = line.quantity + 1L
+                                    if (!requiresStock || newQ <= maxAvailable) {
+                                        selectedLines[index] = line.copy(quantity = newQ, subtotal = newQ * line.unitPrice)
+                                    }
+                                },
+                                enabled = !requiresStock || line.quantity < maxAvailable
+                            ) {
+                                Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                            }
+                            IconButton(onClick = { selectedLines.removeAt(index) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Hapus", tint = LossRed)
+                            }
                         }
                     }
                 }
@@ -413,7 +449,10 @@ private fun SupplyReturnFormDialog(
                         selectedCashbox
                     )
                 },
-                enabled = selectedLines.isNotEmpty()
+                enabled = selectedLines.isNotEmpty() && (!requiresStock || selectedLines.all { line ->
+                    val available = products.firstOrNull { it.id == line.productId }?.stock ?: 0L
+                    available > 0L && line.quantity <= available
+                })
             ) {
                 Text("Simpan")
             }

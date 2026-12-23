@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -38,10 +39,12 @@ import com.example.R
 import com.example.data.model.*
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.OperatorPinPromptDialog
 import com.example.ui.components.ReceiptDialog
 import com.example.ui.theme.MonoNumberStyle
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
 import com.example.util.formatQueueCode
 import com.example.util.formatRupiah
@@ -76,12 +79,16 @@ fun PosRegisterScreen(
     var showScanner by remember { mutableStateOf(false) }
     var showCheckoutSheet by remember { mutableStateOf(false) }
     var showOperatorPicker by remember { mutableStateOf(false) }
+    var pendingPinOperator by remember { mutableStateOf<Operator?>(null) }
     var barcodeQuickInput by remember { mutableStateOf("") }
 
     val storeLogoFile = remember { ReceiptSharePrinterHelper.loadInternalAssetFile(context, "store_logo.jpg") }
     val totals = viewModel.calculateCartTotals(registerState, store)
     val totalQty = registerState.cart.sumOf { it.quantity }
-    val activeOp = registerState.activeOperator ?: operators.firstOrNull { it.active }
+    val activeOp = registerState.activeOperator?.let { sel ->
+        operators.firstOrNull { it.id == sel.id } ?: sel
+    } ?: operators.firstOrNull { it.active }
+    val canLockScreen = store.pinEnabled && PinSecurityHelper.hasAnyConfiguredPin(store, operators)
 
     val filteredProducts = remember(products, registerState.searchQuery, registerState.selectedCategory) {
         products.filter { p ->
@@ -115,6 +122,35 @@ fun PosRegisterScreen(
         )
     }
 
+    fun requestSelectOperator(target: Operator) {
+        if (target.id == activeOp?.id) {
+            showOperatorPicker = false
+            return
+        }
+        val requiredPin = if (target.pinCode.isNotBlank()) target.pinCode else if (store.pinEnabled) store.pinHash else ""
+        if (requiredPin.isNotBlank()) {
+            showOperatorPicker = false
+            pendingPinOperator = target
+        } else {
+            viewModel.selectOperator(target)
+            showOperatorPicker = false
+        }
+    }
+
+    pendingPinOperator?.let { target ->
+        val expected = if (target.pinCode.isNotBlank()) target.pinCode else store.pinHash
+        OperatorPinPromptDialog(
+            targetOperator = target,
+            expectedPin = expected,
+            onDismiss = { pendingPinOperator = null },
+            onVerified = {
+                viewModel.selectOperator(target)
+                viewModel.showMessage("Operator aktif: ${target.name}")
+                pendingPinOperator = null
+            }
+        )
+    }
+
     if (showOperatorPicker) {
         AlertDialog(
             onDismissRequest = { showOperatorPicker = false },
@@ -124,20 +160,16 @@ fun PosRegisterScreen(
                     operators.filter { it.active }.forEach { op ->
                         ListItem(
                             headlineContent = { Text(op.name, fontWeight = FontWeight.SemiBold) },
-                            supportingContent = { Text("Role: ${op.role}") },
+                            supportingContent = {
+                                Text("Role: ${op.role}${if (op.pinCode.isNotBlank()) " • PIN User Aktif" else ""}")
+                            },
                             leadingContent = {
                                 RadioButton(
                                     selected = activeOp?.id == op.id,
-                                    onClick = {
-                                        viewModel.selectOperator(op)
-                                        showOperatorPicker = false
-                                    }
+                                    onClick = { requestSelectOperator(op) }
                                 )
                             },
-                            modifier = Modifier.clickable {
-                                viewModel.selectOperator(op)
-                                showOperatorPicker = false
-                            }
+                            modifier = Modifier.clickable { requestSelectOperator(op) }
                         )
                     }
                 }
@@ -153,6 +185,7 @@ fun PosRegisterScreen(
             registerState = registerState,
             store = store,
             totals = totals,
+            products = products,
             customers = customers,
             priceTiers = priceTiers,
             discounts = discounts,
@@ -259,6 +292,11 @@ fun PosRegisterScreen(
                                     )
                                 }
                             )
+                        }
+                        if (canLockScreen) {
+                            IconButton(onClick = { viewModel.setUnlocked(false) }) {
+                                Icon(Icons.Filled.Lock, contentDescription = "Kunci Aplikasi")
+                            }
                         }
                         IconButton(onClick = onNavigateToSalesHistory) {
                             Icon(Icons.Filled.History, contentDescription = "Riwayat Penjualan")
@@ -472,16 +510,23 @@ private fun PosProductCard(
     inCartQty: Long,
     onClick: () -> Unit
 ) {
-    val isLowStock = product.stock <= product.minStock
+    val isOutOfStock = product.stock <= 0L
+    val isLowStock = !isOutOfStock && product.stock <= product.minStock
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        colors = CardDefaults.cardColors(
+            containerColor = if (isOutOfStock) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isOutOfStock) 0.dp else 1.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(12.dp).alpha(if (isOutOfStock) 0.72f else 1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -508,6 +553,19 @@ private fun PosProductCard(
                             text = "${inCartQty}x",
                             style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
                             color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                } else if (isOutOfStock) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = "Habis",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
@@ -541,13 +599,14 @@ private fun PosProductCard(
                 Text(
                     text = formatRupiah(displayPrice),
                     style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Stok ${product.stock}",
+                    text = if (isOutOfStock) "Stok 0" else "Stok ${product.stock}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isLowStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = if (isOutOfStock) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isOutOfStock || isLowStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -560,6 +619,7 @@ private fun CheckoutBottomSheet(
     registerState: com.example.ui.viewmodel.PosRegisterUiState,
     store: StoreProfile,
     totals: com.example.ui.viewmodel.CartTotals,
+    products: List<Product>,
     customers: List<Customer>,
     priceTiers: List<PriceTier>,
     discounts: List<DiscountPackage>,
@@ -588,6 +648,11 @@ private fun CheckoutBottomSheet(
 
     val paidNumeric = paidInput.toDoubleOrNull() ?: 0.0
     val change = (paidNumeric - totals.grandTotal).coerceAtLeast(0.0)
+    val productMap = remember(products) { products.associateBy { it.id } }
+    val hasStockIssue = registerState.cart.any { item ->
+        val available = productMap[item.product.id]?.stock ?: item.product.stock
+        available <= 0L || item.quantity > available
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -615,6 +680,7 @@ private fun CheckoutBottomSheet(
 
             // Cart items
             registerState.cart.forEach { item ->
+                val availableStock = productMap[item.product.id]?.stock ?: item.product.stock
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -623,9 +689,13 @@ private fun CheckoutBottomSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(item.product.name, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = formatRupiah(item.product.sellPrice),
+                            text = "${formatRupiah(item.product.sellPrice)} • Stok $availableStock",
                             style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (availableStock <= 0L || item.quantity > availableStock) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -637,7 +707,10 @@ private fun CheckoutBottomSheet(
                             style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                        IconButton(onClick = { onUpdateQty(item.product.id, item.quantity + 1) }) {
+                        IconButton(
+                            onClick = { onUpdateQty(item.product.id, item.quantity + 1) },
+                            enabled = availableStock > 0L && item.quantity < availableStock
+                        ) {
                             Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
                         }
                     }
@@ -858,10 +931,26 @@ private fun CheckoutBottomSheet(
                 }
             }
 
+            if (hasStockIssue) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Ada produk dengan stok 0 atau jumlah melebihi stok. Kurangi atau hapus item tersebut terlebih dahulu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = { onCheckout(paymentMethod, paidNumeric, notes, dueDateText) },
-                enabled = paymentMethod == "TEMPO" || paidNumeric >= totals.grandTotal,
+                enabled = !hasStockIssue && (paymentMethod == "TEMPO" || paidNumeric >= totals.grandTotal),
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_checkout_button"),
                 shape = RoundedCornerShape(14.dp)
             ) {

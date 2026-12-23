@@ -35,8 +35,82 @@ data class PairedPrinterDevice(
 
 object ReceiptSharePrinterHelper {
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-    private const val RECEIPT_CANVAS_WIDTH = 540f
-    private const val RECEIPT_PADDING = 28f
+
+    private data class ReceiptPaperSpec(
+        val canvasWidth: Float,
+        val padding: Float,
+        val logoSize: Float,
+        val titleSize: Float,
+        val titleLineHeight: Float,
+        val subSize: Float,
+        val subLineHeight: Float,
+        val queueTextSize: Float,
+        val queueBoxHeight: Float,
+        val queueTextBaselineOffset: Float,
+        val metaSize: Float,
+        val metaLineHeight: Float,
+        val itemTitleSize: Float,
+        val itemTitleLineHeight: Float,
+        val itemQtySize: Float,
+        val itemQtyLineHeight: Float,
+        val totalSize: Float,
+        val totalLineHeight: Float,
+        val signatureHeight: Float,
+        val minHeight: Int
+    )
+
+    private fun paperSpecFor(paperMm: Long): ReceiptPaperSpec {
+        return if (paperMm == 58L) {
+            ReceiptPaperSpec(
+                canvasWidth = 384f,
+                padding = 18f,
+                logoSize = 52f,
+                titleSize = 16.5f,
+                titleLineHeight = 19f,
+                subSize = 11f,
+                subLineHeight = 14.5f,
+                queueTextSize = 14f,
+                queueBoxHeight = 28f,
+                queueTextBaselineOffset = 19f,
+                metaSize = 11.5f,
+                metaLineHeight = 15.5f,
+                itemTitleSize = 12.5f,
+                itemTitleLineHeight = 15.5f,
+                itemQtySize = 11f,
+                itemQtyLineHeight = 14.5f,
+                totalSize = 15f,
+                totalLineHeight = 22f,
+                signatureHeight = 44f,
+                minHeight = 280
+            )
+        } else {
+            ReceiptPaperSpec(
+                canvasWidth = 576f,
+                padding = 28f,
+                logoSize = 68f,
+                titleSize = 21f,
+                titleLineHeight = 23f,
+                subSize = 13.5f,
+                subLineHeight = 17.5f,
+                queueTextSize = 17.5f,
+                queueBoxHeight = 34f,
+                queueTextBaselineOffset = 23f,
+                metaSize = 13.5f,
+                metaLineHeight = 18.5f,
+                itemTitleSize = 14.5f,
+                itemTitleLineHeight = 18f,
+                itemQtySize = 13f,
+                itemQtyLineHeight = 17f,
+                totalSize = 18f,
+                totalLineHeight = 26f,
+                signatureHeight = 56f,
+                minHeight = 360
+            )
+        }
+    }
+
+    internal fun paperWidthPx(store: StoreProfile): Int =
+        paperSpecFor(store.printerPaperMm).canvasWidth.roundToInt()
 
     fun shouldShowQueueNumber(tx: ProductTransaction, store: StoreProfile): Boolean {
         return store.posMode == "RESTO_ANTRIAN" && tx.queueNumber.isNotBlank()
@@ -155,6 +229,7 @@ object ReceiptSharePrinterHelper {
         val safeName = tx.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "nota" }
         val outFile = File(dir, "nota_${safeName}_${System.currentTimeMillis()}.pdf")
 
+        val spec = paperSpecFor(store.printerPaperMm)
         val logoBitmap = loadReceiptLogoBitmap(context)
         val signatureBitmap = loadSignatureBitmap(context)
         val totalHeight = drawReceipt(
@@ -163,12 +238,12 @@ object ReceiptSharePrinterHelper {
             store = store,
             logoBitmap = logoBitmap,
             signatureBitmap = signatureBitmap
-        ).roundToInt().coerceAtLeast(360)
+        ).roundToInt().coerceAtLeast(spec.minHeight)
 
         val pdfDocument = PdfDocument()
         try {
             val pageInfo = PdfDocument.PageInfo.Builder(
-                RECEIPT_CANVAS_WIDTH.roundToInt(),
+                spec.canvasWidth.roundToInt(),
                 totalHeight,
                 1
             ).create()
@@ -201,9 +276,10 @@ object ReceiptSharePrinterHelper {
         val safeName = tx.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "nota" }
         val outFile = File(dir, "nota_${safeName}_${System.currentTimeMillis()}.png")
 
+        val spec = paperSpecFor(store.printerPaperMm)
         val logoBitmap = loadReceiptLogoBitmap(context)
         val signatureBitmap = loadSignatureBitmap(context)
-        val scale = 1.5f
+        val scale = 2f
         val contentHeight = drawReceipt(
             canvas = null,
             tx = tx,
@@ -211,8 +287,8 @@ object ReceiptSharePrinterHelper {
             logoBitmap = logoBitmap,
             signatureBitmap = signatureBitmap
         )
-        val bitmapWidth = (RECEIPT_CANVAS_WIDTH * scale).roundToInt()
-        val bitmapHeight = (contentHeight * scale).roundToInt().coerceAtLeast(480)
+        val bitmapWidth = (spec.canvasWidth * scale).roundToInt()
+        val bitmapHeight = (contentHeight * scale).roundToInt().coerceAtLeast((spec.minHeight * scale).roundToInt())
         val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
@@ -262,8 +338,10 @@ object ReceiptSharePrinterHelper {
         logoBitmap: Bitmap?,
         signatureBitmap: Bitmap?
     ): Float {
-        val width = RECEIPT_CANVAS_WIDTH
-        val contentWidth = width - (RECEIPT_PADDING * 2)
+        val spec = paperSpecFor(store.printerPaperMm)
+        val width = spec.canvasWidth
+        val padding = spec.padding
+        val contentWidth = width - (padding * 2)
         val centerX = width / 2f
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -271,13 +349,13 @@ object ReceiptSharePrinterHelper {
         }
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 21f
+            textSize = spec.titleSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#41544C")
-            textSize = 13f
+            textSize = spec.subSize
             textAlign = Paint.Align.CENTER
         }
         val queueBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -285,7 +363,7 @@ object ReceiptSharePrinterHelper {
         }
         val queueTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0B4F3F")
-            textSize = 17f
+            textSize = spec.queueTextSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
@@ -295,96 +373,95 @@ object ReceiptSharePrinterHelper {
         }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#41544C")
-            textSize = 13.5f
+            textSize = spec.metaSize
             textAlign = Paint.Align.LEFT
         }
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 13.5f
+            textSize = spec.metaSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.RIGHT
         }
         val itemTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 14.5f
+            textSize = spec.itemTitleSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.LEFT
         }
         val itemQtyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#41544C")
-            textSize = 13f
+            textSize = spec.itemQtySize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.LEFT
         }
         val totalLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 18f
+            textSize = spec.totalSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.LEFT
         }
         val totalValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0B4F3F")
-            textSize = 18f
+            textSize = spec.totalSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
 
-        // Pre-pass / single-pass Y calculation
         if (canvas != null) {
             canvas.drawRect(0f, 0f, width, 10000f, bgPaint)
         }
 
-        var y = RECEIPT_PADDING
+        var y = padding
 
         if (logoBitmap != null) {
-            val logoSize = 68f
+            val logoSize = spec.logoSize
             if (canvas != null) {
                 val dest = RectF(centerX - logoSize / 2f, y, centerX + logoSize / 2f, y + logoSize)
                 canvas.drawBitmap(logoBitmap, null, dest, null)
             }
-            y += logoSize + 14f
+            y += logoSize + (padding * 0.5f)
         }
 
         val storeTitleLines = wrapText(store.storeName.ifBlank { "KasirKu Store" }.uppercase(), titlePaint, contentWidth)
         storeTitleLines.forEach { line ->
-            y += 22f
+            y += spec.titleLineHeight
             canvas?.drawText(line, centerX, y, titlePaint)
         }
 
         if (store.tagline.isNotBlank()) {
             wrapText(store.tagline, subHeaderPaint, contentWidth).forEach { line ->
-                y += 17f
+                y += spec.subLineHeight
                 canvas?.drawText(line, centerX, y, subHeaderPaint)
             }
         }
         if (store.address.isNotBlank()) {
             wrapText(store.address, subHeaderPaint, contentWidth).forEach { line ->
-                y += 17f
+                y += spec.subLineHeight
                 canvas?.drawText(line, centerX, y, subHeaderPaint)
             }
         }
         if (store.phone.isNotBlank()) {
-            y += 17f
+            y += spec.subLineHeight
             canvas?.drawText("Telp: ${store.phone}", centerX, y, subHeaderPaint)
         }
 
         if (shouldShowQueueNumber(tx, store)) {
-            y += 14f
+            y += padding * 0.5f
             val qText = "NO. ANTRIAN: ${tx.queueNumber}"
             val textW = queueTextPaint.measureText(qText)
-            val boxW = (textW + 36f).coerceAtMost(contentWidth)
-            val boxH = 34f
+            val boxW = (textW + padding * 1.2f).coerceAtMost(contentWidth)
+            val boxH = spec.queueBoxHeight
             if (canvas != null) {
                 val rect = RectF(centerX - boxW / 2f, y, centerX + boxW / 2f, y + boxH)
                 canvas.drawRoundRect(rect, 10f, 10f, queueBgPaint)
-                canvas.drawText(qText, centerX, y + 23f, queueTextPaint)
+                canvas.drawText(qText, centerX, y + spec.queueTextBaselineOffset, queueTextPaint)
             }
             y += boxH
         }
 
-        y += 16f
-        canvas?.drawLine(RECEIPT_PADDING, y, width - RECEIPT_PADDING, y, dividerPaint)
-        y += 14f
+        y += padding * 0.55f
+        canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
+        y += padding * 0.45f
 
         val metaRows = listOf(
             "No. Nota" to tx.invoiceNumber,
@@ -394,62 +471,62 @@ object ReceiptSharePrinterHelper {
             "Bayar" to tx.paymentMethod
         )
         metaRows.forEach { (k, v) ->
-            y += 18f
-            canvas?.drawText(k, RECEIPT_PADDING, y, labelPaint)
-            canvas?.drawText(v, width - RECEIPT_PADDING, y, valuePaint)
+            y += spec.metaLineHeight
+            canvas?.drawText(k, padding, y, labelPaint)
+            canvas?.drawText(v, width - padding, y, valuePaint)
         }
 
-        y += 14f
-        canvas?.drawLine(RECEIPT_PADDING, y, width - RECEIPT_PADDING, y, dividerPaint)
-        y += 14f
+        y += padding * 0.45f
+        canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
+        y += padding * 0.45f
 
         tx.items.forEach { item ->
             wrapText(item.productName, itemTitlePaint, contentWidth).forEach { line ->
-                y += 18f
-                canvas?.drawText(line, RECEIPT_PADDING, y, itemTitlePaint)
+                y += spec.itemTitleLineHeight
+                canvas?.drawText(line, padding, y, itemTitlePaint)
             }
-            y += 17f
-            canvas?.drawText("${item.quantity} x ${formatRupiah(item.unitPrice)}", RECEIPT_PADDING, y, itemQtyPaint)
-            canvas?.drawText(formatRupiah(item.subtotal), width - RECEIPT_PADDING, y, valuePaint)
-            y += 8f
+            y += spec.itemQtyLineHeight
+            canvas?.drawText("${item.quantity} x ${formatRupiah(item.unitPrice)}", padding, y, itemQtyPaint)
+            canvas?.drawText(formatRupiah(item.subtotal), width - padding, y, valuePaint)
+            y += 6f
         }
 
-        y += 8f
-        canvas?.drawLine(RECEIPT_PADDING, y, width - RECEIPT_PADDING, y, dividerPaint)
-        y += 14f
+        y += 6f
+        canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
+        y += padding * 0.45f
 
-        y += 18f
-        canvas?.drawText("Subtotal", RECEIPT_PADDING, y, labelPaint)
-        canvas?.drawText(formatRupiah(tx.subtotal), width - RECEIPT_PADDING, y, valuePaint)
+        y += spec.metaLineHeight
+        canvas?.drawText("Subtotal", padding, y, labelPaint)
+        canvas?.drawText(formatRupiah(tx.subtotal), width - padding, y, valuePaint)
 
         if (tx.discountAmount > 0) {
-            y += 18f
-            canvas?.drawText("Diskon", RECEIPT_PADDING, y, labelPaint)
-            canvas?.drawText("-${formatRupiah(tx.discountAmount)}", width - RECEIPT_PADDING, y, valuePaint)
+            y += spec.metaLineHeight
+            canvas?.drawText("Diskon", padding, y, labelPaint)
+            canvas?.drawText("-${formatRupiah(tx.discountAmount)}", width - padding, y, valuePaint)
         }
         if (tx.taxAmount > 0) {
-            y += 18f
-            canvas?.drawText("Pajak", RECEIPT_PADDING, y, labelPaint)
-            canvas?.drawText(formatRupiah(tx.taxAmount), width - RECEIPT_PADDING, y, valuePaint)
+            y += spec.metaLineHeight
+            canvas?.drawText("Pajak", padding, y, labelPaint)
+            canvas?.drawText(formatRupiah(tx.taxAmount), width - padding, y, valuePaint)
         }
 
-        y += 26f
-        canvas?.drawText("TOTAL", RECEIPT_PADDING, y, totalLabelPaint)
-        canvas?.drawText(formatRupiah(tx.totalAmount), width - RECEIPT_PADDING, y, totalValuePaint)
+        y += spec.totalLineHeight
+        canvas?.drawText("TOTAL", padding, y, totalLabelPaint)
+        canvas?.drawText(formatRupiah(tx.totalAmount), width - padding, y, totalValuePaint)
 
-        y += 20f
-        canvas?.drawText("Dibayar", RECEIPT_PADDING, y, labelPaint)
-        canvas?.drawText(formatRupiah(tx.paidAmount), width - RECEIPT_PADDING, y, valuePaint)
+        y += spec.metaLineHeight + 2f
+        canvas?.drawText("Dibayar", padding, y, labelPaint)
+        canvas?.drawText(formatRupiah(tx.paidAmount), width - padding, y, valuePaint)
 
-        y += 18f
-        canvas?.drawText("Kembalian", RECEIPT_PADDING, y, labelPaint)
-        canvas?.drawText(formatRupiah(tx.changeAmount), width - RECEIPT_PADDING, y, valuePaint)
+        y += spec.metaLineHeight
+        canvas?.drawText("Kembalian", padding, y, labelPaint)
+        canvas?.drawText(formatRupiah(tx.changeAmount), width - padding, y, valuePaint)
 
         if (signatureBitmap != null) {
-            y += 16f
-            val sigH = 56f
+            y += padding * 0.5f
+            val sigH = spec.signatureHeight
             val aspect = if (signatureBitmap.height > 0) signatureBitmap.width.toFloat() / signatureBitmap.height.toFloat() else 2.2f
-            val sigW = (sigH * aspect).coerceIn(80f, 180f)
+            val sigW = (sigH * aspect).coerceIn(72f, contentWidth * 0.65f)
             if (canvas != null) {
                 val dest = RectF(centerX - sigW / 2f, y, centerX + sigW / 2f, y + sigH)
                 canvas.drawBitmap(signatureBitmap, null, dest, null)
@@ -458,16 +535,16 @@ object ReceiptSharePrinterHelper {
         }
 
         if (store.receiptFooter.isNotBlank()) {
-            y += 16f
-            canvas?.drawLine(RECEIPT_PADDING, y, width - RECEIPT_PADDING, y, dividerPaint)
-            y += 12f
+            y += padding * 0.5f
+            canvas?.drawLine(padding, y, width - padding, y, dividerPaint)
+            y += padding * 0.4f
             wrapText(store.receiptFooter, subHeaderPaint, contentWidth).forEach { line ->
-                y += 17f
+                y += spec.subLineHeight
                 canvas?.drawText(line, centerX, y, subHeaderPaint)
             }
         }
 
-        y += RECEIPT_PADDING
+        y += padding
         return y
     }
 

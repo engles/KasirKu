@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -25,6 +26,7 @@ import com.example.ui.components.PinLockOverlay
 import com.example.ui.screens.*
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.PinSecurityHelper
 
 object KasirRoutes {
     const val TAB_KASIR = "tab_kasir"
@@ -57,7 +59,12 @@ fun KasirAppShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val registerState by viewModel.registerState.collectAsStateWithLifecycle()
     val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val operatorsState by viewModel.operatorsState.collectAsStateWithLifecycle()
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
+    val activeOp = registerState.activeOperator?.let { sel ->
+        operators.firstOrNull { it.id == sel.id } ?: sel
+    } ?: operators.firstOrNull { it.active }
 
     LaunchedEffect(Unit) {
         viewModel.syncCurrentDevice(context)
@@ -71,11 +78,27 @@ fun KasirAppShell(
         }
     }
 
-    if (store.pinEnabled && store.pinHash.isNotBlank() && !registerState.isUnlocked) {
+    if (store.pinEnabled && !registerState.isUnlocked && operatorsState is UiState.Loading) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (PinSecurityHelper.shouldLockApp(store, operators, registerState.isUnlocked)) {
         PinLockOverlay(
-            expectedPin = store.pinHash,
-            storeName = store.storeName,
-            onUnlock = { viewModel.setUnlocked(true) }
+            operators = operators,
+            activeOperator = activeOp,
+            store = store,
+            onUnlock = { unlockedOp ->
+                if (unlockedOp != null) {
+                    viewModel.selectOperator(unlockedOp)
+                }
+                viewModel.setUnlocked(true)
+            }
         )
         return
     }
