@@ -39,6 +39,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -83,7 +85,8 @@ fun PosRegisterScreen(
     val operators = (operatorsState as? UiState.Success)?.data.orEmpty()
 
     var showScanner by remember { mutableStateOf(false) }
-    var showCheckoutSheet by remember { mutableStateOf(false) }
+    var showCartSheet by remember { mutableStateOf(false) }
+    var showPaymentDialog by remember { mutableStateOf(false) }
     var showOperatorPicker by remember { mutableStateOf(false) }
     var pendingPinOperator by remember { mutableStateOf<Operator?>(null) }
     var barcodeQuickInput by remember { mutableStateOf("") }
@@ -186,8 +189,26 @@ fun PosRegisterScreen(
         )
     }
 
-    if (showCheckoutSheet) {
-        CheckoutBottomSheet(
+    if (showCartSheet && registerState.cart.isNotEmpty()) {
+        CartItemsBottomSheet(
+            registerState = registerState,
+            totals = totals,
+            products = products,
+            onDismiss = { showCartSheet = false },
+            onUpdateQty = viewModel::updateCartQuantity,
+            onClearCart = {
+                viewModel.clearCart()
+                showCartSheet = false
+            },
+            onProceedToPayment = {
+                showCartSheet = false
+                showPaymentDialog = true
+            }
+        )
+    }
+
+    if (showPaymentDialog && registerState.cart.isNotEmpty()) {
+        PaymentFormDialog(
             registerState = registerState,
             store = store,
             totals = totals,
@@ -196,18 +217,13 @@ fun PosRegisterScreen(
             priceTiers = priceTiers,
             discounts = discounts,
             cashboxes = cashboxes,
-            onDismiss = { showCheckoutSheet = false },
+            onDismiss = { showPaymentDialog = false },
             onSelectCustomer = viewModel::selectCustomer,
             onSelectTier = viewModel::selectPriceTier,
             onSelectDiscount = viewModel::selectDiscountPackage,
             onSelectCashbox = viewModel::selectCashbox,
-            onUpdateQty = viewModel::updateCartQuantity,
-            onClearCart = {
-                viewModel.clearCart()
-                showCheckoutSheet = false
-            },
             onCheckout = { method, paid, notes, dueDate ->
-                showCheckoutSheet = false
+                showPaymentDialog = false
                 viewModel.checkoutSale(method, paid, notes, dueDate)
             }
         )
@@ -464,20 +480,25 @@ fun PosRegisterScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showCheckoutSheet = true }
                         .testTag("pos_cart_bar")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { showCartSheet = true }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("pos_cart_area")
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -490,7 +511,7 @@ fun PosRegisterScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ShoppingBag,
-                                        contentDescription = "Keranjang",
+                                        contentDescription = "Lihat Daftar Belanja",
                                         tint = MaterialTheme.colorScheme.onSecondary,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -502,11 +523,13 @@ fun PosRegisterScreen(
                                     )
                                 }
                             }
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Total Belanja",
+                                    text = "Daftar Belanja • Ketuk rincian",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = formatRupiah(totals.grandTotal),
@@ -519,8 +542,10 @@ fun PosRegisterScreen(
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Button(
-                            onClick = { showCheckoutSheet = true },
+                            onClick = { showPaymentDialog = true },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.onPrimary,
                                 contentColor = MaterialTheme.colorScheme.primary
@@ -654,7 +679,167 @@ private fun PosProductCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CheckoutBottomSheet(
+private fun CartItemsBottomSheet(
+    registerState: com.example.ui.viewmodel.PosRegisterUiState,
+    totals: com.example.ui.viewmodel.CartTotals,
+    products: List<Product>,
+    onDismiss: () -> Unit,
+    onUpdateQty: (String, Long) -> Unit,
+    onClearCart: () -> Unit,
+    onProceedToPayment: () -> Unit
+) {
+    val productMap = remember(products) { products.associateBy { it.id } }
+    val totalQty = registerState.cart.sumOf { it.quantity }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Daftar Belanja",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${registerState.cart.size} produk • $totalQty item",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = onClearCart,
+                    modifier = Modifier.testTag("cart_clear_button")
+                ) {
+                    Text("Kosongkan", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            registerState.cart.forEach { item ->
+                val availableStock = productMap[item.product.id]?.stock ?: item.product.stock
+                val lineTotal = item.product.sellPrice * item.quantity
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.product.name,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${formatRupiah(item.product.sellPrice)} • Stok $availableStock",
+                                style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                color = if (availableStock <= 0L || item.quantity > availableStock) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Text(
+                                text = "Subtotal: ${formatRupiah(lineTotal)}",
+                                style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onUpdateQty(item.product.id, item.quantity - 1) },
+                                modifier = Modifier.testTag("cart_dec_${item.product.id}")
+                            ) {
+                                Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
+                            }
+                            Text(
+                                text = "${item.quantity}",
+                                style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            IconButton(
+                                onClick = { onUpdateQty(item.product.id, item.quantity + 1) },
+                                enabled = availableStock > 0L && item.quantity < availableStock,
+                                modifier = Modifier.testTag("cart_inc_${item.product.id}")
+                            ) {
+                                Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Estimasi Total", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = formatRupiah(totals.grandTotal),
+                    style = MaterialTheme.typography.titleLarge.merge(MonoNumberStyle),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Text("Tutup")
+                }
+                Button(
+                    onClick = onProceedToPayment,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("cart_to_payment_button")
+                ) {
+                    Text("Bayar", fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun PaymentFormDialog(
     registerState: com.example.ui.viewmodel.PosRegisterUiState,
     store: StoreProfile,
     totals: com.example.ui.viewmodel.CartTotals,
@@ -668,8 +853,6 @@ private fun CheckoutBottomSheet(
     onSelectTier: (PriceTier?) -> Unit,
     onSelectDiscount: (DiscountPackage?) -> Unit,
     onSelectCashbox: (Cashbox?) -> Unit,
-    onUpdateQty: (String, Long) -> Unit,
-    onClearCart: () -> Unit,
     onCheckout: (paymentMethod: String, paidAmount: Double, notes: String, dueDate: String) -> Unit
 ) {
     var paymentMethod by remember { mutableStateOf("TUNAI") }
@@ -692,310 +875,290 @@ private fun CheckoutBottomSheet(
         val available = productMap[item.product.id]?.stock ?: item.product.stock
         available <= 0L || item.quantity > available
     }
+    val totalQty = registerState.cart.sumOf { it.quantity }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 540.dp)
+                .heightIn(max = 760.dp)
+                .testTag("payment_form_dialog")
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
             ) {
-                Text(
-                    text = "Ringkasan & Pembayaran",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                TextButton(onClick = onClearCart) {
-                    Text("Kosongkan", color = MaterialTheme.colorScheme.error)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Cart items
-            registerState.cart.forEach { item ->
-                val availableStock = productMap[item.product.id]?.stock ?: item.product.stock
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(item.product.name, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "${formatRupiah(item.product.sellPrice)} • Stok $availableStock",
-                            style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
-                            color = if (availableStock <= 0L || item.quantity > availableStock) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            text = "Form Pembayaran",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$totalQty item • Total ${formatRupiah(totals.grandTotal)}",
+                            style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onUpdateQty(item.product.id, item.quantity - 1) }) {
-                            Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi")
-                        }
-                        Text(
-                            text = "${item.quantity}",
-                            style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        IconButton(
-                            onClick = { onUpdateQty(item.product.id, item.quantity + 1) },
-                            enabled = availableStock > 0L && item.quantity < availableStock
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup Form Pembayaran")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Customer, Price Tier, Discount, Cashbox selectors
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { showCustomerMenu = true },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah")
+                            Text(
+                                text = registerState.selectedCustomer?.name ?: "Pelanggan: Umum",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            // Customer, Price Tier, Discount, Cashbox selectors
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showCustomerMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = registerState.selectedCustomer?.name ?: "Pelanggan: Umum",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DropdownMenu(expanded = showCustomerMenu, onDismissRequest = { showCustomerMenu = false }) {
-                        DropdownMenuItem(text = { Text("Umum") }, onClick = {
-                            onSelectCustomer(null); showCustomerMenu = false
-                        })
-                        customers.forEach { cust ->
-                            DropdownMenuItem(text = { Text("${cust.name} (${cust.priceTierName})") }, onClick = {
-                                onSelectCustomer(cust); showCustomerMenu = false
+                        DropdownMenu(expanded = showCustomerMenu, onDismissRequest = { showCustomerMenu = false }) {
+                            DropdownMenuItem(text = { Text("Umum") }, onClick = {
+                                onSelectCustomer(null); showCustomerMenu = false
                             })
+                            customers.forEach { cust ->
+                                DropdownMenuItem(text = { Text("${cust.name} (${cust.priceTierName})") }, onClick = {
+                                    onSelectCustomer(cust); showCustomerMenu = false
+                                })
+                            }
                         }
                     }
-                }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showTierMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Level: ${registerState.selectedPriceTier?.name ?: "Reguler"}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DropdownMenu(expanded = showTierMenu, onDismissRequest = { showTierMenu = false }) {
-                        priceTiers.forEach { tier ->
-                            DropdownMenuItem(
-                                text = { Text("${tier.name} (${tier.adjustmentPercent.toInt()}%)") },
-                                onClick = { onSelectTier(tier); showTierMenu = false }
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { showTierMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Level: ${registerState.selectedPriceTier?.name ?: "Reguler"}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showDiscountMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = registerState.selectedDiscount?.name ?: "Paket Diskon: Tidak Ada",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DropdownMenu(expanded = showDiscountMenu, onDismissRequest = { showDiscountMenu = false }) {
-                        DropdownMenuItem(text = { Text("Tanpa Diskon") }, onClick = {
-                            onSelectDiscount(null); showDiscountMenu = false
-                        })
-                        discounts.filter { it.active }.forEach { pkg ->
-                            val desc = if (pkg.discountType == "PERCENT") "${pkg.discountValue.toInt()}%" else formatRupiah(pkg.discountValue)
-                            DropdownMenuItem(
-                                text = { Text("${pkg.name} (-$desc)") },
-                                onClick = { onSelectDiscount(pkg); showDiscountMenu = false }
-                            )
+                        DropdownMenu(expanded = showTierMenu, onDismissRequest = { showTierMenu = false }) {
+                            priceTiers.forEach { tier ->
+                                DropdownMenuItem(
+                                    text = { Text("${tier.name} (${tier.adjustmentPercent.toInt()}%)") },
+                                    onClick = { onSelectTier(tier); showTierMenu = false }
+                                )
+                            }
                         }
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showCashboxMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = activeCashbox?.name ?: "Pilih Cashbox",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DropdownMenu(expanded = showCashboxMenu, onDismissRequest = { showCashboxMenu = false }) {
-                        cashboxes.forEach { box ->
-                            DropdownMenuItem(
-                                text = { Text("${box.name} (${formatRupiah(box.balance)})") },
-                                onClick = { onSelectCashbox(box); showCashboxMenu = false }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("Metode Pembayaran", style = MaterialTheme.typography.labelLarge)
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("TUNAI", "QRIS", "TRANSFER", "TEMPO").forEach { method ->
-                    FilterChip(
-                        selected = paymentMethod == method,
-                        onClick = {
-                            paymentMethod = method
-                            paidInput = if (method == "TEMPO") "0" else totals.grandTotal.toLong().toString()
-                        },
-                        label = { Text(if (method == "TEMPO") "Kredit / Piutang" else method) }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = paidInput,
-                onValueChange = { if (it.all { ch -> ch.isDigit() }) paidInput = it },
-                label = { Text(if (paymentMethod == "TEMPO") "Uang Muka / DP (Rp)" else "Jumlah Bayar (Rp)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (paymentMethod == "TUNAI") {
                 Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { showDiscountMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = registerState.selectedDiscount?.name ?: "Diskon: Tidak Ada",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        DropdownMenu(expanded = showDiscountMenu, onDismissRequest = { showDiscountMenu = false }) {
+                            DropdownMenuItem(text = { Text("Tanpa Diskon") }, onClick = {
+                                onSelectDiscount(null); showDiscountMenu = false
+                            })
+                            discounts.filter { it.active }.forEach { pkg ->
+                                val desc = if (pkg.discountType == "PERCENT") "${pkg.discountValue.toInt()}%" else formatRupiah(pkg.discountValue)
+                                DropdownMenuItem(
+                                    text = { Text("${pkg.name} (-$desc)") },
+                                    onClick = { onSelectDiscount(pkg); showDiscountMenu = false }
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { showCashboxMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = activeCashbox?.name ?: "Pilih Cashbox",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        DropdownMenu(expanded = showCashboxMenu, onDismissRequest = { showCashboxMenu = false }) {
+                            cashboxes.forEach { box ->
+                                DropdownMenuItem(
+                                    text = { Text("${box.name} (${formatRupiah(box.balance)})") },
+                                    onClick = { onSelectCashbox(box); showCashboxMenu = false }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Metode Pembayaran", style = MaterialTheme.typography.labelLarge)
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        totals.grandTotal.toLong(),
-                        50000L,
-                        100000L,
-                        200000L
-                    ).distinct().forEach { preset ->
-                        AssistChip(
-                            onClick = { paidInput = preset.toString() },
-                            label = { Text(formatRupiah(preset.toDouble())) }
+                    listOf("TUNAI", "QRIS", "TRANSFER", "TEMPO").forEach { method ->
+                        FilterChip(
+                            selected = paymentMethod == method,
+                            onClick = {
+                                paymentMethod = method
+                                paidInput = if (method == "TEMPO") "0" else totals.grandTotal.toLong().toString()
+                            },
+                            label = { Text(if (method == "TEMPO") "Kredit / Piutang" else method) }
                         )
                     }
                 }
-            }
 
-            if (paymentMethod == "TEMPO") {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
-                    value = dueDateText,
-                    onValueChange = { dueDateText = it },
-                    label = { Text("Jatuh Tempo Piutang (cth: 2026-12-30)") },
+                    value = paidInput,
+                    onValueChange = { if (it.all { ch -> ch.isDigit() }) paidInput = it },
+                    label = { Text(if (paymentMethod == "TEMPO") "Uang Muka / DP (Rp)" else "Jumlah Bayar (Rp)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text("Catatan Nota (Opsional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Subtotal")
-                        Text(formatRupiah(totals.subtotal), style = MonoNumberStyle)
-                    }
-                    if (totals.discountAmount > 0) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Diskon")
-                            Text("-${formatRupiah(totals.discountAmount)}", style = MonoNumberStyle)
-                        }
-                    }
-                    if (totals.taxAmount > 0) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Pajak (${store.taxPercent.toInt()}%)")
-                            Text(formatRupiah(totals.taxAmount), style = MonoNumberStyle)
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("TOTAL", fontWeight = FontWeight.Bold)
-                        Text(
-                            formatRupiah(totals.grandTotal),
-                            style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (paymentMethod == "TUNAI") {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Kembalian")
-                            Text(formatRupiah(change), style = MonoNumberStyle)
+                if (paymentMethod == "TUNAI") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            totals.grandTotal.toLong(),
+                            50000L,
+                            100000L,
+                            200000L
+                        ).distinct().forEach { preset ->
+                            AssistChip(
+                                onClick = { paidInput = preset.toString() },
+                                label = { Text(formatRupiah(preset.toDouble())) }
+                            )
                         }
                     }
                 }
-            }
 
-            if (hasStockIssue) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Ada produk dengan stok 0 atau jumlah melebihi stok. Kurangi atau hapus item tersebut terlebih dahulu.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
+                if (paymentMethod == "TEMPO") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = dueDateText,
+                        onValueChange = { dueDateText = it },
+                        label = { Text("Jatuh Tempo Piutang (cth: 2026-12-30)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = { onCheckout(paymentMethod, paidNumeric, notes, dueDateText) },
-                enabled = !hasStockIssue && (paymentMethod == "TEMPO" || paidNumeric >= totals.grandTotal),
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_checkout_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("Selesaikan Transaksi & Cetak Nota", fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Catatan Nota (Opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Subtotal")
+                            Text(formatRupiah(totals.subtotal), style = MonoNumberStyle)
+                        }
+                        if (totals.discountAmount > 0) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Diskon")
+                                Text("-${formatRupiah(totals.discountAmount)}", style = MonoNumberStyle)
+                            }
+                        }
+                        if (totals.taxAmount > 0) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Pajak (${store.taxPercent.toInt()}%)")
+                                Text(formatRupiah(totals.taxAmount), style = MonoNumberStyle)
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("TOTAL", fontWeight = FontWeight.Bold)
+                            Text(
+                                formatRupiah(totals.grandTotal),
+                                style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (paymentMethod == "TUNAI") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Kembalian")
+                                Text(formatRupiah(change), style = MonoNumberStyle)
+                            }
+                        }
+                    }
+                }
+
+                if (hasStockIssue) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Ada produk dengan stok 0 atau jumlah melebihi stok. Kurangi atau hapus item dari daftar belanja terlebih dahulu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = { onCheckout(paymentMethod, paidNumeric, notes, dueDateText) },
+                    enabled = !hasStockIssue && (paymentMethod == "TEMPO" || paidNumeric >= totals.grandTotal),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_checkout_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Selesaikan Transaksi & Cetak Nota", fontWeight = FontWeight.Bold)
+                }
             }
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -356,6 +357,12 @@ fun ReportsAndSettingsHubScreen(
                 )
                 MenuHubTile("Laporan Harian", "Ringkasan penjualan & biaya hari ini", Icons.Filled.Today, onClick = { onOpenReports("HARIAN") })
             }
+            MenuHubTile(
+                "Item Paling Sering Terjual",
+                "Peringkat produk terlaris berdasarkan jumlah & frekuensi transaksi",
+                Icons.AutoMirrored.Filled.TrendingUp,
+                onClick = { onOpenReports("PRODUK_TERLARIS") }
+            )
             if ("LAPORAN_BULANAN" !in hidden) {
                 MenuHubTile("Laporan Bulanan", "Performa omzet & pengeluaran bulan ini", Icons.Filled.DateRange, onClick = { onOpenReports("BULANAN") })
             }

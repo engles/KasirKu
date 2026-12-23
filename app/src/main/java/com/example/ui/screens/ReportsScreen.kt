@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -70,6 +71,7 @@ fun ReportsScreen(
     val debts = (debtsState as? UiState.Success)?.data.orEmpty()
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var bestSellerPeriod by remember { mutableStateOf("SEMUA") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var showA4Preview by remember { mutableStateOf(false) }
     var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
@@ -80,6 +82,9 @@ fun ReportsScreen(
 
     val dailySalesSummary = remember(prodTxs, selectedDateMillis) {
         DailySalesPdfHelper.summarizeDailySales(prodTxs, selectedDateMillis)
+    }
+    val bestSellers = remember(prodTxs, bestSellerPeriod) {
+        DailySalesPdfHelper.summarizeBestSellingProducts(prodTxs, bestSellerPeriod)
     }
 
     val filteredProd = remember(prodTxs, activeTab) {
@@ -138,11 +143,15 @@ fun ReportsScreen(
     Scaffold(
         topBar = {
             KasirTopBar(
-                title = if (activeTab == "PENJUALAN_HARIAN") "Laporan Penjualan Harian" else "Laporan Umum",
-                subtitle = if (activeTab == "PENJUALAN_HARIAN") {
-                    "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
-                } else {
-                    "Penjualan, Harian, Bulanan, Tahunan & Saldo"
+                title = when (activeTab) {
+                    "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
+                    "PRODUK_TERLARIS" -> "Item Paling Sering Terjual"
+                    else -> "Laporan Umum"
+                },
+                subtitle = when (activeTab) {
+                    "PENJUALAN_HARIAN" -> "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
+                    "PRODUK_TERLARIS" -> "Peringkat item berdasarkan jumlah & frekuensi terjual"
+                    else -> "Penjualan, Harian, Bulanan, Tahunan & Saldo"
                 },
                 onBack = onBack,
                 actions = {
@@ -156,8 +165,8 @@ fun ReportsScreen(
                     }
                     IconButton(
                         onClick = {
-                            val csv = if (activeTab == "PENJUALAN_HARIAN") {
-                                buildString {
+                            val csv = when (activeTab) {
+                                "PENJUALAN_HARIAN" -> buildString {
                                     appendLine("LAPORAN PENJUALAN HARIAN - ${store.storeName}")
                                     appendLine("Tanggal,${formatDateOnly(selectedDateMillis)}")
                                     appendLine("Omzet Penjualan,${dailySalesSummary.totalSales.toLong()}")
@@ -169,8 +178,16 @@ fun ReportsScreen(
                                         appendLine("${tx.invoiceNumber},${formatTimeOnly(tx.epochMillis)},${tx.contactName},${tx.operatorName},${tx.paymentMethod},$qty,${tx.totalAmount.toLong()}")
                                     }
                                 }
-                            } else {
-                                buildString {
+                                "PRODUK_TERLARIS" -> buildString {
+                                    appendLine("LAPORAN ITEM PALING SERING TERJUAL ($bestSellerPeriod) - ${store.storeName}")
+                                    appendLine("Tanggal Cetak,${formatDateTime(System.currentTimeMillis())}")
+                                    appendLine()
+                                    appendLine("Peringkat,Nama Produk,Frekuensi Transaksi,Total Terjual,Total Omzet,Estimasi Laba")
+                                    bestSellers.forEachIndexed { idx, stat ->
+                                        appendLine("${idx + 1},\"${stat.productName.replace("\"", "\"\"")}\",${stat.transactionCount},${stat.totalQuantity},${stat.totalRevenue.toLong()},${stat.estimatedProfit.toLong()}")
+                                    }
+                                }
+                                else -> buildString {
                                     appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
                                     appendLine("Tanggal Cetak,${formatDateTime(System.currentTimeMillis())}")
                                     appendLine()
@@ -222,6 +239,7 @@ fun ReportsScreen(
             ) {
                 listOf(
                     "PENJUALAN_HARIAN" to "Penjualan Harian",
+                    "PRODUK_TERLARIS" to "Produk Terlaris",
                     "HARIAN" to "Laporan Harian",
                     "BULANAN" to "Laporan Bulanan",
                     "TAHUNAN" to "Laporan Tahunan",
@@ -436,6 +454,203 @@ fun ReportsScreen(
                         }
                     }
                 }
+            } else if (activeTab == "PRODUK_TERLARIS") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "SEMUA" to "Semua Waktu",
+                        "HARIAN" to "Hari Ini",
+                        "BULANAN" to "Bulan Ini",
+                        "TAHUNAN" to "Tahun Ini"
+                    ).forEach { (periodKey, label) ->
+                        FilterChip(
+                            selected = bestSellerPeriod == periodKey,
+                            onClick = { bestSellerPeriod = periodKey },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("best_seller_period_${periodKey.lowercase()}")
+                        )
+                    }
+                }
+
+                val totalUnitsSold = bestSellers.sumOf { it.totalQuantity }
+                val totalBestRevenue = bestSellers.sumOf { it.totalRevenue }
+                val topProduct = bestSellers.firstOrNull()
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Total Unit Terjual",
+                        value = "$totalUnitsSold unit",
+                        accentColor = ProfitGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Produk Terjual",
+                        value = "${bestSellers.size} varian",
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (topProduct != null) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Paling Sering Terjual #1",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = topProduct.productName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "${topProduct.totalQuantity} unit terjual • Muncul di ${topProduct.transactionCount} transaksi",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = formatRupiah(topProduct.totalRevenue),
+                                    style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Total omzet item",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Peringkat Penjualan Produk",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = formatRupiah(totalBestRevenue),
+                        style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                        color = ProfitGreen,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (bestSellers.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.AutoMirrored.Filled.TrendingUp,
+                        title = "Belum Ada Data Item Terjual",
+                        description = "Belum ada transaksi penjualan pada periode ini untuk diurutkan."
+                    )
+                } else {
+                    val maxQty = bestSellers.maxOf { it.totalQuantity }.coerceAtLeast(1L)
+                    bestSellers.forEachIndexed { index, stat ->
+                        val ratio = (stat.totalQuantity.toFloat() / maxQty.toFloat()).coerceIn(0.05f, 1f)
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("best_seller_item_${index + 1}")
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = when (index) {
+                                                0 -> MaterialTheme.colorScheme.primary
+                                                1 -> MaterialTheme.colorScheme.secondary
+                                                2 -> MaterialTheme.colorScheme.tertiary
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "#${index + 1}",
+                                                style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                                                fontWeight = FontWeight.Bold,
+                                                color = when (index) {
+                                                    0 -> MaterialTheme.colorScheme.onPrimary
+                                                    1 -> MaterialTheme.colorScheme.onSecondary
+                                                    2 -> MaterialTheme.colorScheme.onTertiary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stat.productName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Terjual ${stat.totalQuantity} unit • ${stat.transactionCount} transaksi",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = formatRupiah(stat.totalRevenue),
+                                            style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                            color = ProfitGreen,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Laba ${formatRupiah(stat.estimatedProfit)}",
+                                            style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp),
+                                    color = if (index == 0) MaterialTheme.colorScheme.primary else ProfitGreen,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             } else if (activeTab == "SALDO") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMetricCard(
@@ -565,11 +780,21 @@ fun ReportsScreen(
             if (activeTab != "PENJUALAN_HARIAN") {
                 Button(
                     onClick = {
-                        val csv = buildString {
-                            appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
-                            appendLine("Penjualan,${totalSales.toLong()}")
-                            appendLine("Pengeluaran,${totalExpenses.toLong()}")
-                            appendLine("Saldo Kas,${totalCashSaldo.toLong()}")
+                        val csv = if (activeTab == "PRODUK_TERLARIS") {
+                            buildString {
+                                appendLine("LAPORAN ITEM PALING SERING TERJUAL ($bestSellerPeriod) - ${store.storeName}")
+                                appendLine("Peringkat,Nama Produk,Frekuensi Transaksi,Total Terjual,Total Omzet,Estimasi Laba")
+                                bestSellers.forEachIndexed { idx, stat ->
+                                    appendLine("${idx + 1},\"${stat.productName.replace("\"", "\"\"")}\",${stat.transactionCount},${stat.totalQuantity},${stat.totalRevenue.toLong()},${stat.estimatedProfit.toLong()}")
+                                }
+                            }
+                        } else {
+                            buildString {
+                                appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
+                                appendLine("Penjualan,${totalSales.toLong()}")
+                                appendLine("Pengeluaran,${totalExpenses.toLong()}")
+                                appendLine("Saldo Kas,${totalCashSaldo.toLong()}")
+                            }
                         }
                         ReceiptSharePrinterHelper.shareCacheFile(
                             context = context,

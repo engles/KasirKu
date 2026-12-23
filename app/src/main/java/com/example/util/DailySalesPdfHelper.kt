@@ -45,6 +45,17 @@ data class DailySalesSummary(
     val paymentBreakdown: Map<String, Pair<Int, Double>>
 )
 
+data class BestSellingProductStat(
+    val productKey: String,
+    val productId: String,
+    val productName: String,
+    val transactionCount: Int,
+    val totalQuantity: Long,
+    val totalRevenue: Double,
+    val totalCost: Double,
+    val estimatedProfit: Double
+)
+
 object DailySalesPdfHelper {
     const val A4_WIDTH_PT = 595
     const val A4_HEIGHT_PT = 842
@@ -92,6 +103,81 @@ object DailySalesPdfHelper {
             estimatedGrossProfit = estimatedGrossProfit,
             paymentBreakdown = breakdown
         )
+    }
+
+    fun summarizeBestSellingProducts(
+        transactions: List<ProductTransaction>,
+        period: String = "SEMUA",
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<BestSellingProductStat> {
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val curYear = nowCal.get(Calendar.YEAR)
+        val curMonth = nowCal.get(Calendar.MONTH)
+
+        val sales = transactions.filter { tx ->
+            if (tx.txType != "PENJUALAN") return@filter false
+            when (period) {
+                "HARIAN" -> isSameDay(tx.epochMillis, nowCal)
+                "BULANAN" -> isSameMonth(tx.epochMillis, curYear, curMonth)
+                "TAHUNAN" -> isSameYear(tx.epochMillis, curYear)
+                else -> true
+            }
+        }
+
+        data class MutableAgg(
+            val productKey: String,
+            val productId: String,
+            var productName: String,
+            val txKeys: MutableSet<String> = mutableSetOf(),
+            var totalQty: Long = 0L,
+            var totalRevenue: Double = 0.0,
+            var totalCost: Double = 0.0
+        )
+
+        val grouped = linkedMapOf<String, MutableAgg>()
+        sales.forEachIndexed { idx, tx ->
+            val txKey = tx.id.ifBlank { tx.invoiceNumber.ifBlank { "tx_${tx.epochMillis}_$idx" } }
+            tx.items.forEach { item ->
+                if (item.quantity <= 0L) return@forEach
+                val cleanName = item.productName.ifBlank { "Produk" }.trim()
+                val key = item.productId.ifBlank { cleanName.lowercase(Locale.getDefault()) }
+                val agg = grouped.getOrPut(key) {
+                    MutableAgg(
+                        productKey = key,
+                        productId = item.productId,
+                        productName = cleanName
+                    )
+                }
+                if (cleanName.isNotBlank()) {
+                    agg.productName = cleanName
+                }
+                agg.txKeys.add(txKey)
+                agg.totalQty += item.quantity
+                val lineRevenue = if (item.subtotal > 0.0) item.subtotal else item.unitPrice * item.quantity
+                agg.totalRevenue += lineRevenue
+                agg.totalCost += item.costPrice * item.quantity
+            }
+        }
+
+        return grouped.values
+            .map { agg ->
+                BestSellingProductStat(
+                    productKey = agg.productKey,
+                    productId = agg.productId,
+                    productName = agg.productName,
+                    transactionCount = agg.txKeys.size,
+                    totalQuantity = agg.totalQty,
+                    totalRevenue = agg.totalRevenue,
+                    totalCost = agg.totalCost,
+                    estimatedProfit = agg.totalRevenue - agg.totalCost
+                )
+            }
+            .sortedWith(
+                compareByDescending<BestSellingProductStat> { it.totalQuantity }
+                    .thenByDescending { it.transactionCount }
+                    .thenByDescending { it.totalRevenue }
+                    .thenBy { it.productName.lowercase(Locale.getDefault()) }
+            )
     }
 
     internal fun paginateSalesRows(sales: List<ProductTransaction>): List<List<ProductTransaction>> {

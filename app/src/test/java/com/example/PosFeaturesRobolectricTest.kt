@@ -305,4 +305,106 @@ class PosFeaturesRobolectricTest {
         val multiBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
         assertEquals(2, multiBitmaps.size)
     }
+
+    @Test
+    fun `best selling products report ranks items by sold quantity and transaction frequency`() {
+        val now = System.currentTimeMillis()
+        val lastYear = now - 400L * 86_400_000L
+
+        val tx1 = ProductTransaction(
+            id = "tx1",
+            invoiceNumber = "INV-1",
+            txType = "PENJUALAN",
+            epochMillis = now,
+            items = listOf(
+                TransactionLineItem(
+                    productId = "p1",
+                    productName = "Es Kopi Susu",
+                    unitPrice = 18000.0,
+                    costPrice = 8000.0,
+                    quantity = 2L,
+                    subtotal = 36000.0
+                ),
+                TransactionLineItem(
+                    productId = "p2",
+                    productName = "Roti Bakar",
+                    unitPrice = 15000.0,
+                    costPrice = 7000.0,
+                    quantity = 1L,
+                    subtotal = 15000.0
+                )
+            )
+        )
+        val tx2 = ProductTransaction(
+            id = "tx2",
+            invoiceNumber = "INV-2",
+            txType = "PENJUALAN",
+            epochMillis = now + 2000L,
+            items = listOf(
+                TransactionLineItem(
+                    productId = "p1",
+                    productName = "Es Kopi Susu",
+                    unitPrice = 18000.0,
+                    costPrice = 8000.0,
+                    quantity = 3L,
+                    subtotal = 54000.0
+                )
+            )
+        )
+        val tx3Old = ProductTransaction(
+            id = "tx3",
+            invoiceNumber = "INV-3",
+            txType = "PENJUALAN",
+            epochMillis = lastYear,
+            items = listOf(
+                TransactionLineItem(
+                    productId = "p2",
+                    productName = "Roti Bakar",
+                    unitPrice = 15000.0,
+                    costPrice = 7000.0,
+                    quantity = 10L,
+                    subtotal = 150000.0
+                )
+            )
+        )
+        val txPurchaseIgnored = ProductTransaction(
+            id = "po1",
+            invoiceNumber = "PO-1",
+            txType = "PEMBELIAN",
+            epochMillis = now,
+            items = listOf(
+                TransactionLineItem(
+                    productId = "p3",
+                    productName = "Gula Pasir",
+                    unitPrice = 14000.0,
+                    quantity = 50L,
+                    subtotal = 700000.0
+                )
+            )
+        )
+
+        val allStats = DailySalesPdfHelper.summarizeBestSellingProducts(
+            transactions = listOf(tx1, tx2, tx3Old, txPurchaseIgnored),
+            period = "SEMUA",
+            nowMillis = now
+        )
+        assertEquals(2, allStats.size)
+        assertEquals("Roti Bakar", allStats[0].productName)
+        assertEquals(11L, allStats[0].totalQuantity)
+        assertEquals(2, allStats[0].transactionCount)
+        assertEquals("Es Kopi Susu", allStats[1].productName)
+        assertEquals(5L, allStats[1].totalQuantity)
+        assertEquals(2, allStats[1].transactionCount)
+
+        val todayStats = DailySalesPdfHelper.summarizeBestSellingProducts(
+            transactions = listOf(tx1, tx2, tx3Old, txPurchaseIgnored),
+            period = "HARIAN",
+            nowMillis = now
+        )
+        assertEquals(2, todayStats.size)
+        assertEquals("Es Kopi Susu", todayStats[0].productName)
+        assertEquals(5L, todayStats[0].totalQuantity)
+        assertEquals(2, todayStats[0].transactionCount)
+        assertEquals(50000.0, todayStats[0].estimatedProfit, 0.01)
+    }
 }
