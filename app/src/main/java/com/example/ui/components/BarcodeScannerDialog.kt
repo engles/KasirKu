@@ -13,6 +13,13 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +37,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -189,6 +205,27 @@ fun BarcodeScannerDialog(
                                 .clipToBounds()
                         )
 
+                        ScannerLaserOverlay(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("scanner_laser_overlay")
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "Arahkan barcode ke dalam bingkai",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+
                         Surface(
                             shape = CircleShape,
                             color = if (isTorchOn) {
@@ -293,5 +330,109 @@ fun BarcodeScannerDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ScannerLaserOverlay(
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "barcode_laser_scan")
+    val scanProgress by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "laser_y_progress"
+    )
+    val frameColor = Color(0xFF34D399)
+    val laserColor = Color(0xFFFF3B30)
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    ) {
+        val boxWidth = size.width * 0.78f
+        val boxHeight = size.height * 0.56f
+        val left = (size.width - boxWidth) / 2f
+        val top = (size.height - boxHeight) / 2f - 4.dp.toPx()
+        val right = left + boxWidth
+        val bottom = top + boxHeight
+        val cornerRadius = 12.dp.toPx()
+        val bracketLength = 24.dp.toPx()
+        val bracketStroke = 3.5.dp.toPx()
+
+        // Dim area outside the scanner frame
+        drawRect(color = Color.Black.copy(alpha = 0.42f))
+        drawRoundRect(
+            color = Color.Transparent,
+            topLeft = Offset(left, top),
+            size = Size(boxWidth, boxHeight),
+            cornerRadius = CornerRadius(cornerRadius, cornerRadius),
+            blendMode = BlendMode.Clear
+        )
+
+        // Subtle inner frame guide
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.35f),
+            topLeft = Offset(left, top),
+            size = Size(boxWidth, boxHeight),
+            cornerRadius = CornerRadius(cornerRadius, cornerRadius),
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Top-left corner bracket
+        drawLine(frameColor, Offset(left, top), Offset(left + bracketLength, top), bracketStroke, StrokeCap.Round)
+        drawLine(frameColor, Offset(left, top), Offset(left, top + bracketLength), bracketStroke, StrokeCap.Round)
+        // Top-right corner bracket
+        drawLine(frameColor, Offset(right - bracketLength, top), Offset(right, top), bracketStroke, StrokeCap.Round)
+        drawLine(frameColor, Offset(right, top), Offset(right, top + bracketLength), bracketStroke, StrokeCap.Round)
+        // Bottom-left corner bracket
+        drawLine(frameColor, Offset(left, bottom - bracketLength), Offset(left, bottom), bracketStroke, StrokeCap.Round)
+        drawLine(frameColor, Offset(left, bottom), Offset(left + bracketLength, bottom), bracketStroke, StrokeCap.Round)
+        // Bottom-right corner bracket
+        drawLine(frameColor, Offset(right - bracketLength, bottom), Offset(right, bottom), bracketStroke, StrokeCap.Round)
+        drawLine(frameColor, Offset(right, bottom - bracketLength), Offset(right, bottom), bracketStroke, StrokeCap.Round)
+
+        // Animated horizontal laser line + soft glow inside the frame
+        val laserY = top + boxHeight * scanProgress
+        val laserInset = 10.dp.toPx()
+        val startX = left + laserInset
+        val endX = right - laserInset
+        val glowHalfHeight = 8.dp.toPx()
+
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    laserColor.copy(alpha = 0.28f),
+                    Color.Transparent
+                ),
+                startY = laserY - glowHalfHeight,
+                endY = laserY + glowHalfHeight
+            ),
+            topLeft = Offset(startX, laserY - glowHalfHeight),
+            size = Size(endX - startX, glowHalfHeight * 2f)
+        )
+
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    laserColor.copy(alpha = 0.15f),
+                    laserColor,
+                    laserColor,
+                    laserColor.copy(alpha = 0.15f)
+                ),
+                startX = startX,
+                endX = endX
+            ),
+            start = Offset(startX, laserY),
+            end = Offset(endX, laserY),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
     }
 }
