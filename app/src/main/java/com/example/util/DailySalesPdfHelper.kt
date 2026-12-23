@@ -1,0 +1,544 @@
+package com.example.util
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.util.Log
+import androidx.core.content.FileProvider
+import com.example.data.model.ProductTransaction
+import com.example.data.model.StoreProfile
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+data class DailySalesSummary(
+    val dateMillis: Long,
+    val sales: List<ProductTransaction>,
+    val totalTransactions: Int,
+    val totalItems: Long,
+    val totalSubtotal: Double,
+    val totalDiscount: Double,
+    val totalTax: Double,
+    val totalSales: Double,
+    val totalCost: Double,
+    val estimatedGrossProfit: Double,
+    val paymentBreakdown: Map<String, Pair<Int, Double>>
+)
+
+object DailySalesPdfHelper {
+    const val A4_WIDTH_PT = 595
+    const val A4_HEIGHT_PT = 842
+    private const val MARGIN = 36f
+    private const val FIRST_PAGE_ROWS = 16
+    private const val NEXT_PAGE_ROWS = 28
+
+    fun summarizeDailySales(
+        transactions: List<ProductTransaction>,
+        targetDateMillis: Long
+    ): DailySalesSummary {
+        val targetCal = Calendar.getInstance().apply { timeInMillis = targetDateMillis }
+        val dailySales = transactions
+            .filter { it.txType == "PENJUALAN" && isSameDay(it.epochMillis, targetCal) }
+            .sortedBy { it.epochMillis }
+
+        val totalTransactions = dailySales.size
+        val totalItems = dailySales.sumOf { tx -> tx.items.sumOf { it.quantity } }
+        val totalSubtotal = dailySales.sumOf { it.subtotal }
+        val totalDiscount = dailySales.sumOf { it.discountAmount }
+        val totalTax = dailySales.sumOf { it.taxAmount }
+        val totalSales = dailySales.sumOf { it.totalAmount }
+        val totalCost = dailySales.sumOf { tx ->
+            tx.items.sumOf { it.costPrice * it.quantity }
+        }
+        val estimatedGrossProfit = (totalSubtotal - totalDiscount) - totalCost
+
+        val breakdown = linkedMapOf<String, Pair<Int, Double>>()
+        dailySales.forEach { tx ->
+            val key = tx.paymentMethod.ifBlank { "TUNAI" }
+            val current = breakdown[key] ?: (0 to 0.0)
+            breakdown[key] = (current.first + 1) to (current.second + tx.totalAmount)
+        }
+
+        return DailySalesSummary(
+            dateMillis = targetDateMillis,
+            sales = dailySales,
+            totalTransactions = totalTransactions,
+            totalItems = totalItems,
+            totalSubtotal = totalSubtotal,
+            totalDiscount = totalDiscount,
+            totalTax = totalTax,
+            totalSales = totalSales,
+            totalCost = totalCost,
+            estimatedGrossProfit = estimatedGrossProfit,
+            paymentBreakdown = breakdown
+        )
+    }
+
+    internal fun paginateSalesRows(sales: List<ProductTransaction>): List<List<ProductTransaction>> {
+        if (sales.isEmpty()) return listOf(emptyList())
+        val pages = mutableListOf<List<ProductTransaction>>()
+        pages.add(sales.take(FIRST_PAGE_ROWS))
+        var offset = FIRST_PAGE_ROWS
+        while (offset < sales.size) {
+            val end = (offset + NEXT_PAGE_ROWS).coerceAtMost(sales.size)
+            pages.add(sales.subList(offset, end))
+            offset = end
+        }
+        return pages
+    }
+
+    fun renderDailySalesA4PreviewBitmaps(
+        summary: DailySalesSummary,
+        store: StoreProfile,
+        scale: Float = 1.5f
+    ): List<Bitmap> {
+        val pages = paginateSalesRows(summary.sales)
+        val totalPages = pages.size
+        val bmpW = (A4_WIDTH_PT * scale).roundToInt()
+        val bmpH = (A4_HEIGHT_PT * scale).roundToInt()
+        val result = mutableListOf<Bitmap>()
+        var rowStart = 1
+        pages.forEachIndexed { idx, rows ->
+            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.scale(scale, scale)
+            drawDailySalesPageToCanvas(
+                canvas = canvas,
+                pageIndex = idx,
+                totalPages = totalPages,
+                pageRows = rows,
+                startRowNumber = rowStart,
+                summary = summary,
+                store = store
+            )
+            rowStart += rows.size
+            result.add(bitmap)
+        }
+        return result
+    }
+
+    fun generateDailySalesA4PdfFile(
+        context: Context,
+        summary: DailySalesSummary,
+        store: StoreProfile
+    ): File {
+        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+        val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.dateMillis))
+        val outFile = File(dir, "laporan_penjualan_harian_${dateSlug}_${System.currentTimeMillis()}.pdf")
+
+        val pdfDocument = PdfDocument()
+        try {
+            writePagesToPdfDocument(pdfDocument, summary, store)
+            FileOutputStream(outFile).use { out ->
+                pdfDocument.writeTo(out)
+            }
+        } finally {
+            pdfDocument.close()
+        }
+        return outFile
+    }
+
+    private fun writePagesToPdfDocument(
+        pdfDocument: PdfDocument,
+        summary: DailySalesSummary,
+        store: StoreProfile
+    ) {
+        val pages = paginateSalesRows(summary.sales)
+        val totalPages = pages.size
+        var rowStart = 1
+        pages.forEachIndexed { idx, rows ->
+            val pageInfo = PdfDocument.PageInfo.Builder(
+                A4_WIDTH_PT,
+                A4_HEIGHT_PT,
+                idx + 1
+            ).create()
+            val page = pdfDocument.startPage(pageInfo)
+            drawDailySalesPageToCanvas(
+                canvas = page.canvas,
+                pageIndex = idx,
+                totalPages = totalPages,
+                pageRows = rows,
+                startRowNumber = rowStart,
+                summary = summary,
+                store = store
+            )
+            pdfDocument.finishPage(page)
+            rowStart += rows.size
+        }
+    }
+
+    fun shareDailySalesA4Pdf(
+        context: Context,
+        summary: DailySalesSummary,
+        store: StoreProfile
+    ): Result<Unit> {
+        return try {
+            val file = generateDailySalesA4PdfFile(context, summary, store)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Laporan Penjualan Harian - ${formatDateOnly(summary.dateMillis)}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Bagikan Laporan PDF A4").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e("DailySalesPdf", "Failed sharing A4 PDF", e)
+            Result.failure(e)
+        }
+    }
+
+    fun printDailySalesA4Pdf(
+        context: Context,
+        summary: DailySalesSummary,
+        store: StoreProfile
+    ): Result<Unit> {
+        return try {
+            val activity = context.findActivity()
+                ?: return Result.failure(IllegalStateException("Halaman cetak sistem tidak tersedia."))
+            val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                ?: return Result.failure(IllegalStateException("Layanan Print Android tidak tersedia."))
+
+            val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.dateMillis))
+            val jobName = "KasirKu_Penjualan_Harian_$dateLabel"
+
+            val adapter = object : PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: PrintAttributes?,
+                    newAttributes: PrintAttributes?,
+                    cancellationSignal: CancellationSignal?,
+                    callback: LayoutResultCallback,
+                    extras: Bundle?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
+                    val pageCount = paginateSalesRows(summary.sales).size
+                    val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(pageCount)
+                        .build()
+                    callback.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out PageRange>?,
+                    destination: ParcelFileDescriptor?,
+                    cancellationSignal: CancellationSignal?,
+                    callback: WriteResultCallback
+                ) {
+                    if (destination == null) {
+                        callback.onWriteFailed("Tujuan cetak tidak valid")
+                        return
+                    }
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return
+                    }
+                    val pdfDocument = PdfDocument()
+                    try {
+                        writePagesToPdfDocument(pdfDocument, summary, store)
+                        FileOutputStream(destination.fileDescriptor).use { out ->
+                            pdfDocument.writeTo(out)
+                        }
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } catch (e: Exception) {
+                        callback.onWriteFailed(e.localizedMessage ?: "Gagal menulis dokumen PDF A4")
+                    } finally {
+                        pdfDocument.close()
+                    }
+                }
+            }
+
+            val attributes = PrintAttributes.Builder()
+                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                .build()
+
+            printManager.print(jobName, adapter, attributes)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e("DailySalesPrint", "Failed printing A4 PDF", e)
+            Result.failure(e)
+        }
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+    private fun drawDailySalesPageToCanvas(
+        canvas: Canvas,
+        pageIndex: Int,
+        totalPages: Int,
+        pageRows: List<ProductTransaction>,
+        startRowNumber: Int,
+        summary: DailySalesSummary,
+        store: StoreProfile
+    ) {
+        val pageW = A4_WIDTH_PT.toFloat()
+        val pageH = A4_HEIGHT_PT.toFloat()
+        val contentW = pageW - MARGIN * 2
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRect(0f, 0f, pageW, pageH, bgPaint)
+
+        val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            textSize = 16f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 13.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#41544C")
+            textSize = 9.5f
+        }
+        val metaRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#41544C")
+            textSize = 9.5f
+            textAlign = Paint.Align.RIGHT
+        }
+        val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F4F8F6")
+        }
+        val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D5DFD9")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        val cardLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#41544C")
+            textSize = 8.5f
+        }
+        val cardValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val tableHeaderBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+        }
+        val tableHeaderTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val tableHeaderRightPaint = Paint(tableHeaderTextPaint).apply {
+            textAlign = Paint.Align.RIGHT
+        }
+        val zebraBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F8FBFA")
+        }
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 8.5f
+        }
+        val cellRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            textAlign = Paint.Align.RIGHT
+        }
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D5DFD9")
+            strokeWidth = 1f
+        }
+
+        var y = MARGIN
+
+        if (pageIndex == 0) {
+            // Header Store & Title
+            canvas.drawText(store.storeName.ifBlank { "KasirKu Store" }.uppercase(), MARGIN, y + 14f, primaryPaint)
+            canvas.drawText("Ukuran A4 (210 x 297 mm)", pageW - MARGIN, y + 12f, metaRightPaint)
+            y += 20f
+
+            val subLine = listOfNotNull(
+                store.address.takeIf { it.isNotBlank() },
+                store.phone.takeIf { it.isNotBlank() }?.let { "Telp: $it" }
+            ).joinToString(" • ")
+            if (subLine.isNotBlank()) {
+                canvas.drawText(ellipsize(subLine, metaPaint, contentW), MARGIN, y + 8f, metaPaint)
+                y += 14f
+            }
+
+            y += 4f
+            canvas.drawLine(MARGIN, y, pageW - MARGIN, y, dividerPaint)
+            y += 16f
+
+            canvas.drawText("LAPORAN PENJUALAN HARIAN", MARGIN, y, titlePaint)
+            canvas.drawText("Tanggal: ${formatDateOnly(summary.dateMillis)}", pageW - MARGIN, y, metaRightPaint)
+            y += 13f
+            canvas.drawText("Dicetak: ${formatDateTime(System.currentTimeMillis())}", MARGIN, y, metaPaint)
+            y += 14f
+
+            // Summary Cards Row (3 boxes)
+            val gap = 10f
+            val boxW = (contentW - gap * 2f) / 3f
+            val boxH = 48f
+            val cards = listOf(
+                "Omzet Penjualan" to formatRupiah(summary.totalSales),
+                "Jumlah Transaksi" to "${summary.totalTransactions} trx (${summary.totalItems} item)",
+                "Estimasi Laba Kotor" to formatRupiah(summary.estimatedGrossProfit)
+            )
+            cards.forEachIndexed { idx, (lbl, v) ->
+                val x = MARGIN + idx * (boxW + gap)
+                val rect = RectF(x, y, x + boxW, y + boxH)
+                canvas.drawRoundRect(rect, 6f, 6f, cardBgPaint)
+                canvas.drawRoundRect(rect, 6f, 6f, cardBorderPaint)
+                canvas.drawText(lbl, x + 10f, y + 16f, cardLabelPaint)
+                canvas.drawText(ellipsize(v, cardValPaint, boxW - 20f), x + 10f, y + 36f, cardValPaint)
+            }
+            y += boxH + 10f
+
+            // Payment Breakdown Strip
+            val methodSummary = if (summary.paymentBreakdown.isEmpty()) {
+                "Metode Bayar: Belum ada transaksi"
+            } else {
+                "Metode Bayar: " + summary.paymentBreakdown.entries.joinToString("  |  ") { (m, pair) ->
+                    "$m: ${pair.first}x (${formatRupiah(pair.second)})"
+                }
+            }
+            canvas.drawText(ellipsize(methodSummary, metaPaint, contentW), MARGIN, y + 9f, metaPaint)
+            y += 18f
+        } else {
+            canvas.drawText(
+                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Laporan Penjualan (${formatDateOnly(summary.dateMillis)})",
+                MARGIN,
+                y + 10f,
+                metaPaint
+            )
+            y += 20f
+        }
+
+        // Table Header
+        val rowH = 22f
+        val headerRect = RectF(MARGIN, y, pageW - MARGIN, y + rowH)
+        canvas.drawRoundRect(headerRect, 4f, 4f, tableHeaderBgPaint)
+
+        // Columns within 523pt contentW
+        val colNo = MARGIN + 6f
+        val colTime = MARGIN + 30f
+        val colInv = MARGIN + 68f
+        val colCust = MARGIN + 178f
+        val colKasir = MARGIN + 268f
+        val colMethod = MARGIN + 344f
+        val colQty = MARGIN + 422f
+        val colTotalRight = pageW - MARGIN - 8f
+
+        val headerTextY = y + 14.5f
+        canvas.drawText("No", colNo, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("Jam", colTime, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("No. Nota", colInv, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("Pelanggan", colCust, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("Kasir", colKasir, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("Metode", colMethod, headerTextY, tableHeaderTextPaint)
+        canvas.drawText("Item", colQty, headerTextY, tableHeaderRightPaint)
+        canvas.drawText("Total", colTotalRight, headerTextY, tableHeaderRightPaint)
+        y += rowH
+
+        if (pageRows.isEmpty()) {
+            y += 24f
+            canvas.drawText(
+                "Tidak ada transaksi penjualan tercatat pada tanggal ${formatDateOnly(summary.dateMillis)}.",
+                MARGIN + 6f,
+                y,
+                metaPaint
+            )
+        } else {
+            pageRows.forEachIndexed { idx, tx ->
+                if (idx % 2 == 1) {
+                    canvas.drawRect(MARGIN, y, pageW - MARGIN, y + rowH, zebraBgPaint)
+                }
+                val rowTextY = y + 14.5f
+                val itemQty = tx.items.sumOf { it.quantity }
+                canvas.drawText("${startRowNumber + idx}", colNo, rowTextY, cellPaint)
+                canvas.drawText(formatTimeOnly(tx.epochMillis), colTime, rowTextY, cellPaint)
+                canvas.drawText(ellipsize(tx.invoiceNumber, cellPaint, 104f), colInv, rowTextY, cellPaint)
+                canvas.drawText(ellipsize(tx.contactName.ifBlank { "Umum" }, cellPaint, 84f), colCust, rowTextY, cellPaint)
+                canvas.drawText(ellipsize(tx.operatorName.ifBlank { "Owner" }, cellPaint, 70f), colKasir, rowTextY, cellPaint)
+                canvas.drawText(ellipsize(tx.paymentMethod, cellPaint, 54f), colMethod, rowTextY, cellPaint)
+                canvas.drawText("$itemQty", colQty, rowTextY, cellRightPaint)
+                canvas.drawText(formatRupiah(tx.totalAmount), colTotalRight, rowTextY, cellRightPaint)
+                y += rowH
+                canvas.drawLine(MARGIN, y, pageW - MARGIN, y, dividerPaint)
+            }
+        }
+
+        // Grand Total Block on Final Page
+        if (pageIndex == totalPages - 1 && summary.sales.isNotEmpty()) {
+            y += 12f
+            val totalBoxRect = RectF(pageW - MARGIN - 245f, y, pageW - MARGIN, y + 66f)
+            canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBgPaint)
+            canvas.drawRoundRect(totalBoxRect, 6f, 6f, cardBorderPaint)
+            val labelX = totalBoxRect.left + 12f
+            val valX = totalBoxRect.right - 12f
+            canvas.drawText("Subtotal Penjualan", labelX, y + 18f, metaPaint)
+            canvas.drawText(formatRupiah(summary.totalSubtotal), valX, y + 18f, cellRightPaint)
+            canvas.drawText("Diskon & Pajak", labelX, y + 34f, metaPaint)
+            canvas.drawText(
+                "-${formatRupiah(summary.totalDiscount)} / +${formatRupiah(summary.totalTax)}",
+                valX,
+                y + 34f,
+                cellRightPaint
+            )
+            val boldTotalPaint = Paint(titlePaint).apply {
+                color = Color.parseColor("#0B4F3F")
+                textSize = 11f
+            }
+            val boldTotalValPaint = Paint(cellRightPaint).apply {
+                color = Color.parseColor("#0B4F3F")
+                textSize = 11f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            canvas.drawText("TOTAL PENJUALAN", labelX, y + 54f, boldTotalPaint)
+            canvas.drawText(formatRupiah(summary.totalSales), valX, y + 54f, boldTotalValPaint)
+        }
+
+        // Footer on every page
+        val footerY = pageH - 22f
+        canvas.drawLine(MARGIN, footerY - 12f, pageW - MARGIN, footerY - 12f, dividerPaint)
+        canvas.drawText("KasirKu • Laporan Penjualan Harian (A4)", MARGIN, footerY, metaPaint)
+        canvas.drawText("Halaman ${pageIndex + 1} dari $totalPages", pageW - MARGIN, footerY, metaRightPaint)
+    }
+
+    private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "..."
+        val targetW = (maxWidth - paint.measureText(ellipsis)).coerceAtLeast(10f)
+        val count = paint.breakText(text, true, targetW, null).coerceAtLeast(1)
+        return text.substring(0, count).trimEnd() + ellipsis
+    }
+}

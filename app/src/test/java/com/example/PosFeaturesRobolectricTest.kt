@@ -9,6 +9,7 @@ import com.example.data.model.Product
 import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionLineItem
+import com.example.util.DailySalesPdfHelper
 import com.example.util.DeviceInfoHelper
 import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
@@ -224,5 +225,84 @@ class PosFeaturesRobolectricTest {
         val storeNoFallback = StoreProfile(pinEnabled = true, pinHash = "")
         assertTrue(PinSecurityHelper.shouldLockApp(storeNoFallback, listOf(kasir), isUnlocked = false))
         assertEquals("", PinSecurityHelper.effectivePinForOperator(gudangNoPin, storeNoFallback))
+    }
+
+    @Test
+    fun `daily sales summary filters date and renders A4 preview bitmaps`() {
+        val now = System.currentTimeMillis()
+        val yesterday = now - 2 * 86_400_000L
+
+        val todaySale1 = ProductTransaction(
+            invoiceNumber = "INV-H1",
+            txType = "PENJUALAN",
+            paymentMethod = "TUNAI",
+            subtotal = 50000.0,
+            totalAmount = 50000.0,
+            epochMillis = now,
+            items = listOf(
+                TransactionLineItem(
+                    productName = "Kopi Susu",
+                    unitPrice = 25000.0,
+                    costPrice = 12000.0,
+                    quantity = 2L,
+                    subtotal = 50000.0
+                )
+            )
+        )
+        val todaySale2 = ProductTransaction(
+            invoiceNumber = "INV-H2",
+            txType = "PENJUALAN",
+            paymentMethod = "QRIS",
+            subtotal = 30000.0,
+            discountAmount = 5000.0,
+            totalAmount = 25000.0,
+            epochMillis = now + 1000L,
+            items = listOf(
+                TransactionLineItem(
+                    productName = "Nasi Goreng",
+                    unitPrice = 30000.0,
+                    costPrice = 15000.0,
+                    quantity = 1L,
+                    subtotal = 30000.0
+                )
+            )
+        )
+        val todayPurchase = ProductTransaction(
+            invoiceNumber = "PO-H1",
+            txType = "PEMBELIAN",
+            totalAmount = 100000.0,
+            epochMillis = now
+        )
+        val oldSale = ProductTransaction(
+            invoiceNumber = "INV-OLD",
+            txType = "PENJUALAN",
+            totalAmount = 99000.0,
+            epochMillis = yesterday
+        )
+
+        val summary = DailySalesPdfHelper.summarizeDailySales(
+            listOf(todaySale1, todaySale2, todayPurchase, oldSale),
+            now
+        )
+
+        assertEquals(2, summary.totalTransactions)
+        assertEquals(3L, summary.totalItems)
+        assertEquals(75000.0, summary.totalSales, 0.01)
+        assertEquals(36000.0, summary.estimatedGrossProfit, 0.01)
+        assertEquals(1, summary.paymentBreakdown["TUNAI"]?.first)
+        assertEquals(1, summary.paymentBreakdown["QRIS"]?.first)
+
+        val store = StoreProfile(storeName = "KasirKu A4")
+        val bitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(summary, store, scale = 1.0f)
+        assertEquals(1, bitmaps.size)
+        assertEquals(DailySalesPdfHelper.A4_WIDTH_PT, bitmaps.first().width)
+        assertEquals(DailySalesPdfHelper.A4_HEIGHT_PT, bitmaps.first().height)
+
+        val manySales = (1..25).map { idx ->
+            todaySale1.copy(invoiceNumber = "INV-$idx", epochMillis = now + idx * 100L)
+        }
+        val multiSummary = DailySalesPdfHelper.summarizeDailySales(manySales, now)
+        val multiBitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
+        assertEquals(2, multiBitmaps.size)
     }
 }

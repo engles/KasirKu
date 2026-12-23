@@ -1,13 +1,23 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,12 +25,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.ProductTransaction
 import com.example.data.model.StoreProfile
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KasirTopBar
+import com.example.ui.components.ReceiptDialog
 import com.example.ui.components.SummaryMetricCard
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.MonoNumberStyle
@@ -51,9 +70,17 @@ fun ReportsScreen(
     val debts = (debtsState as? UiState.Success)?.data.orEmpty()
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showA4Preview by remember { mutableStateOf(false) }
+    var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
+
     val nowCal = remember { Calendar.getInstance() }
     val curYear = nowCal.get(Calendar.YEAR)
     val curMonth = nowCal.get(Calendar.MONTH)
+
+    val dailySalesSummary = remember(prodTxs, selectedDateMillis) {
+        DailySalesPdfHelper.summarizeDailySales(prodTxs, selectedDateMillis)
+    }
 
     val filteredProd = remember(prodTxs, activeTab) {
         when (activeTab) {
@@ -83,33 +110,85 @@ fun ReportsScreen(
     val totalPiutang = debts.filter { it.kind == "PIUTANG" }.sumOf { it.remainingAmount }
     val totalHutang = debts.filter { it.kind == "HUTANG" }.sumOf { it.remainingAmount }
 
+    previewTx?.let { tx ->
+        ReceiptDialog(
+            transaction = tx,
+            storeProfile = store,
+            onDismiss = { previewTx = null },
+            onStatusMessage = { viewModel.showMessage(it) }
+        )
+    }
+
+    if (showA4Preview) {
+        DailySalesA4PreviewDialog(
+            summary = dailySalesSummary,
+            store = store,
+            onDismiss = { showA4Preview = false },
+            onPrintA4 = {
+                DailySalesPdfHelper.printDailySalesA4Pdf(context, dailySalesSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+            },
+            onSharePdfA4 = {
+                DailySalesPdfHelper.shareDailySalesA4Pdf(context, dailySalesSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+            }
+        )
+    }
+
     Scaffold(
         topBar = {
             KasirTopBar(
-                title = "Laporan Umum",
-                subtitle = "Harian, Bulanan, Tahunan & Saldo",
+                title = if (activeTab == "PENJUALAN_HARIAN") "Laporan Penjualan Harian" else "Laporan Umum",
+                subtitle = if (activeTab == "PENJUALAN_HARIAN") {
+                    "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
+                } else {
+                    "Penjualan, Harian, Bulanan, Tahunan & Saldo"
+                },
                 onBack = onBack,
                 actions = {
+                    if (activeTab == "PENJUALAN_HARIAN") {
+                        IconButton(
+                            onClick = { showA4Preview = true },
+                            modifier = Modifier.testTag("top_bar_preview_a4")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Preview PDF A4")
+                        }
+                    }
                     IconButton(
                         onClick = {
-                            val csv = buildString {
-                                appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
-                                appendLine("Tanggal Cetak,${formatDateTime(System.currentTimeMillis())}")
-                                appendLine()
-                                appendLine("Ringkasan,Nominal")
-                                appendLine("Penjualan,${totalSales.toLong()}")
-                                appendLine("Retur Penjualan,${totalSalesReturn.toLong()}")
-                                appendLine("Pembelian,${totalPurchase.toLong()}")
-                                appendLine("Pemasukan Lain,${totalOtherIncome.toLong()}")
-                                appendLine("Pengeluaran,${totalExpenses.toLong()}")
-                                appendLine("Selisih Bersih,${netProfitEstimate.toLong()}")
-                                appendLine("Saldo Seluruh Cashbox,${totalCashSaldo.toLong()}")
-                                appendLine("Total Piutang,${totalPiutang.toLong()}")
-                                appendLine("Total Hutang,${totalHutang.toLong()}")
-                                appendLine()
-                                appendLine("No Nota,Tipe,Kontak,Metode,Total")
-                                filteredProd.forEach { tx ->
-                                    appendLine("${tx.invoiceNumber},${tx.txType},${tx.contactName},${tx.paymentMethod},${tx.totalAmount.toLong()}")
+                            val csv = if (activeTab == "PENJUALAN_HARIAN") {
+                                buildString {
+                                    appendLine("LAPORAN PENJUALAN HARIAN - ${store.storeName}")
+                                    appendLine("Tanggal,${formatDateOnly(selectedDateMillis)}")
+                                    appendLine("Omzet Penjualan,${dailySalesSummary.totalSales.toLong()}")
+                                    appendLine("Jumlah Transaksi,${dailySalesSummary.totalTransactions}")
+                                    appendLine()
+                                    appendLine("No Nota,Waktu,Pelanggan,Kasir,Metode,Item,Total")
+                                    dailySalesSummary.sales.forEach { tx ->
+                                        val qty = tx.items.sumOf { it.quantity }
+                                        appendLine("${tx.invoiceNumber},${formatTimeOnly(tx.epochMillis)},${tx.contactName},${tx.operatorName},${tx.paymentMethod},$qty,${tx.totalAmount.toLong()}")
+                                    }
+                                }
+                            } else {
+                                buildString {
+                                    appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
+                                    appendLine("Tanggal Cetak,${formatDateTime(System.currentTimeMillis())}")
+                                    appendLine()
+                                    appendLine("Ringkasan,Nominal")
+                                    appendLine("Penjualan,${totalSales.toLong()}")
+                                    appendLine("Retur Penjualan,${totalSalesReturn.toLong()}")
+                                    appendLine("Pembelian,${totalPurchase.toLong()}")
+                                    appendLine("Pemasukan Lain,${totalOtherIncome.toLong()}")
+                                    appendLine("Pengeluaran,${totalExpenses.toLong()}")
+                                    appendLine("Selisih Bersih,${netProfitEstimate.toLong()}")
+                                    appendLine("Saldo Seluruh Cashbox,${totalCashSaldo.toLong()}")
+                                    appendLine("Total Piutang,${totalPiutang.toLong()}")
+                                    appendLine("Total Hutang,${totalHutang.toLong()}")
+                                    appendLine()
+                                    appendLine("No Nota,Tipe,Kontak,Metode,Total")
+                                    filteredProd.forEach { tx ->
+                                        appendLine("${tx.invoiceNumber},${tx.txType},${tx.contactName},${tx.paymentMethod},${tx.totalAmount.toLong()}")
+                                    }
                                 }
                             }
                             val res = ReceiptSharePrinterHelper.shareCacheFile(
@@ -142,6 +221,7 @@ fun ReportsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
+                    "PENJUALAN_HARIAN" to "Penjualan Harian",
                     "HARIAN" to "Laporan Harian",
                     "BULANAN" to "Laporan Bulanan",
                     "TAHUNAN" to "Laporan Tahunan",
@@ -150,12 +230,213 @@ fun ReportsScreen(
                     FilterChip(
                         selected = activeTab == key,
                         onClick = { activeTab = key },
-                        label = { Text(label) }
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("report_tab_${key.lowercase()}")
                     )
                 }
             }
 
-            if (activeTab == "SALDO") {
+            if (activeTab == "PENJUALAN_HARIAN") {
+                val isToday = isSameDay(selectedDateMillis, Calendar.getInstance())
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(onClick = { selectedDateMillis -= 86_400_000L }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Hari Sebelumnya")
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = formatDateOnly(selectedDateMillis),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isToday) "Hari Ini • ${dailySalesSummary.totalTransactions} transaksi" else "${dailySalesSummary.totalTransactions} transaksi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!isToday) {
+                                TextButton(onClick = { selectedDateMillis = System.currentTimeMillis() }) {
+                                    Text("Hari Ini")
+                                }
+                            }
+                            IconButton(onClick = { selectedDateMillis += 86_400_000L }) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Hari Berikutnya")
+                            }
+                        }
+                    }
+                }
+
+                // Preview A4 & Print A4 buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showA4Preview = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("daily_sales_preview_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview A4")
+                    }
+                    Button(
+                        onClick = {
+                            DailySalesPdfHelper.printDailySalesA4Pdf(context, dailySalesSummary, store)
+                                .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("daily_sales_print_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Print PDF A4")
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Omzet Penjualan",
+                        value = formatRupiah(dailySalesSummary.totalSales),
+                        accentColor = ProfitGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Transaksi & Item",
+                        value = "${dailySalesSummary.totalTransactions} trx (${dailySalesSummary.totalItems} item)",
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Estimasi Laba Kotor",
+                        value = formatRupiah(dailySalesSummary.estimatedGrossProfit),
+                        accentColor = if (dailySalesSummary.estimatedGrossProfit >= 0) ProfitGreen else LossRed,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Diskon / Pajak",
+                        value = "${formatRupiah(dailySalesSummary.totalDiscount)} / ${formatRupiah(dailySalesSummary.totalTax)}",
+                        accentColor = WarningAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (dailySalesSummary.paymentBreakdown.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Ringkasan Metode Pembayaran", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            dailySalesSummary.paymentBreakdown.forEach { (method, pair) ->
+                                ReportRow("$method (${pair.first} trx)", formatRupiah(pair.second))
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Daftar Penjualan (${dailySalesSummary.sales.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (dailySalesSummary.sales.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.PointOfSale,
+                        title = "Belum Ada Penjualan Harian",
+                        description = "Belum ada transaksi penjualan pada tanggal ${formatDateOnly(selectedDateMillis)}."
+                    )
+                } else {
+                    dailySalesSummary.sales.forEach { tx ->
+                        val itemQty = tx.items.sumOf { it.quantity }
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { previewTx = tx },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tx.invoiceNumber,
+                                        style = MaterialTheme.typography.titleSmall.merge(MonoNumberStyle),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${tx.contactName.ifBlank { "Umum" }} • Kasir: ${tx.operatorName.ifBlank { "Owner" }} • $itemQty item",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (ReceiptSharePrinterHelper.shouldShowQueueNumber(tx, store)) {
+                                    Text(
+                                        text = "No. Antrian: ${tx.queueNumber}",
+                                        style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Ketuk untuk lihat nota",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatRupiah(tx.totalAmount),
+                                        style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                        color = ProfitGreen,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (activeTab == "SALDO") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMetricCard(
                         label = "Total Saldo Kas",
@@ -281,29 +562,165 @@ fun ReportsScreen(
                 }
             }
 
-            Button(
-                onClick = {
-                    val csv = buildString {
-                        appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
-                        appendLine("Penjualan,${totalSales.toLong()}")
-                        appendLine("Pengeluaran,${totalExpenses.toLong()}")
-                        appendLine("Saldo Kas,${totalCashSaldo.toLong()}")
+            if (activeTab != "PENJUALAN_HARIAN") {
+                Button(
+                    onClick = {
+                        val csv = buildString {
+                            appendLine("LAPORAN KASIRKU ($activeTab) - ${store.storeName}")
+                            appendLine("Penjualan,${totalSales.toLong()}")
+                            appendLine("Pengeluaran,${totalExpenses.toLong()}")
+                            appendLine("Saldo Kas,${totalCashSaldo.toLong()}")
+                        }
+                        ReceiptSharePrinterHelper.shareCacheFile(
+                            context = context,
+                            subFolder = "reports",
+                            fileName = "upload_laporan_${activeTab.lowercase()}.csv",
+                            mimeType = "text/csv",
+                            content = csv,
+                            chooserTitle = "Upload Laporan ke Cloud / Email"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Upload / Ekspor Laporan (CSV)")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        DailySalesPdfHelper.shareDailySalesA4Pdf(context, dailySalesSummary, store)
+                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("daily_sales_share_a4_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bagikan File PDF A4")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailySalesA4PreviewDialog(
+    summary: DailySalesSummary,
+    store: StoreProfile,
+    onDismiss: () -> Unit,
+    onPrintA4: () -> Unit,
+    onSharePdfA4: () -> Unit
+) {
+    val pageBitmaps = remember(summary, store) {
+        DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(summary, store, scale = 1.5f)
+    }
+
+    DisposableEffect(pageBitmaps) {
+        onDispose {
+            pageBitmaps.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .heightIn(max = 760.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Preview PDF A4",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Kertas A4 (210 × 297 mm) • ${pageBitmaps.size} Halaman",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    ReceiptSharePrinterHelper.shareCacheFile(
-                        context = context,
-                        subFolder = "reports",
-                        fileName = "upload_laporan_${activeTab.lowercase()}.csv",
-                        mimeType = "text/csv",
-                        content = csv,
-                        chooserTitle = "Upload Laporan ke Cloud / Email"
-                    )
-                },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.CloudUpload, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Upload / Ekspor Laporan (CSV)")
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup Preview")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pageBitmaps.forEachIndexed { idx, bmp ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(
+                                    DailySalesPdfHelper.A4_WIDTH_PT.toFloat() /
+                                        DailySalesPdfHelper.A4_HEIGHT_PT.toFloat()
+                                )
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Halaman A4 ${idx + 1}",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSharePdfA4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("a4_preview_share_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Bagikan PDF")
+                    }
+                    Button(
+                        onClick = onPrintA4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("a4_preview_print_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Print A4")
+                    }
+                }
             }
         }
     }

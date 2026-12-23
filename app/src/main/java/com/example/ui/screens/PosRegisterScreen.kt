@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -384,7 +390,7 @@ fun PosRegisterScreen(
             }
         }
 
-        // Product Grid
+        // Product Grid + Floating Cart Dock
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (productsState) {
                 is UiState.Loading -> {
@@ -415,7 +421,12 @@ fun PosRegisterScreen(
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 156.dp),
-                            contentPadding = PaddingValues(14.dp),
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                top = 14.dp,
+                                end = 14.dp,
+                                bottom = if (registerState.cart.isNotEmpty()) 104.dp else 16.dp
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
@@ -434,68 +445,96 @@ fun PosRegisterScreen(
                     }
                 }
             }
-        }
 
-        // Sticky Checkout Cart Bar
-        if (registerState.cart.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.primary,
-                tonalElevation = 6.dp,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            // Floating Dock Checkout Bar
+            androidx.compose.animation.AnimatedVisibility(
+                visible = registerState.cart.isNotEmpty(),
+                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showCheckoutSheet = true }
-                    .testTag("pos_cart_bar")
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .widthIn(max = 560.dp)
             ) {
-                Row(
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 12.dp,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .clickable { showCheckoutSheet = true }
+                        .testTag("pos_cart_bar")
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondary
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = "$totalQty",
-                                style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondary
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ShoppingBag,
+                                        contentDescription = "Keranjang",
+                                        tint = MaterialTheme.colorScheme.onSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "$totalQty",
+                                        style = MaterialTheme.typography.labelLarge.merge(MonoNumberStyle),
+                                        color = MaterialTheme.colorScheme.onSecondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "Total Belanja",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = formatRupiah(totals.grandTotal),
+                                    style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Column {
-                            Text(
-                                text = "Total Belanja",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                            )
-                            Text(
-                                text = formatRupiah(totals.grandTotal),
-                                style = MaterialTheme.typography.titleMedium.merge(MonoNumberStyle),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                    }
 
-                    Button(
-                        onClick = { showCheckoutSheet = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.onPrimary,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("pos_bayar_button")
-                    ) {
-                        Text("Bayar", fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                        Button(
+                            onClick = { showCheckoutSheet = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.onPrimary,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("pos_bayar_button")
+                        ) {
+                            Text("Bayar", fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
