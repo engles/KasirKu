@@ -5,12 +5,18 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.*
+import com.example.util.BackupScopeOptions
+import com.example.util.DatabaseBackupCodec
+import com.example.util.DatabaseBackupPayload
+import com.example.util.RestoreExecutionSummary
+import com.example.util.RestoreMode
 import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.generateInvoiceNumber
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -24,8 +30,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import org.json.JSONArray
-import org.json.JSONObject
 
 class PosRepository(
     private val db: FirebaseFirestore,
@@ -814,6 +818,234 @@ class PosRepository(
         }
     }
 
+    suspend fun fetchFullDatabaseBackup(
+        options: BackupScopeOptions = BackupScopeOptions()
+    ): Result<DatabaseBackupPayload> {
+        var currentPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+
+            val storeProfile = if (options.includeStoreProfile) {
+                currentPath = "users/$uid/store_profile/main"
+                val snap = userRef.collection("store_profile").document("main").get().await()
+                snap.toObject(StoreProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+                    ?: StoreProfile(userId = uid)
+            } else {
+                null
+            }
+
+            suspend fun <T> fetchList(col: String, clazz: Class<T>): List<T> {
+                currentPath = "users/$uid/$col"
+                return userRef.collection(col).get().await()
+                    .toObjects(clazz, ServerTimestampBehavior.ESTIMATE)
+            }
+
+            val categories = if (options.includeMasterData) fetchList("categories", Category::class.java) else emptyList()
+            val products = if (options.includeMasterData) fetchList("products", Product::class.java) else emptyList()
+            val discountPackages = if (options.includeMasterData) fetchList("discount_packages", DiscountPackage::class.java) else emptyList()
+            val priceTiers = if (options.includeMasterData) fetchList("price_tiers", PriceTier::class.java) else emptyList()
+            val customers = if (options.includeMasterData) fetchList("customers", Customer::class.java) else emptyList()
+            val suppliers = if (options.includeMasterData) fetchList("suppliers", Supplier::class.java) else emptyList()
+            val operators = if (options.includeMasterData) fetchList("operators", Operator::class.java) else emptyList()
+
+            val cashboxes = if (options.includeFinance) fetchList("cashboxes", Cashbox::class.java) else emptyList()
+            val cashFlows = if (options.includeFinance) fetchList("cash_flows", CashFlow::class.java) else emptyList()
+            val financialTransactions = if (options.includeFinance) fetchList("financial_transactions", FinancialTransaction::class.java) else emptyList()
+            val debts = if (options.includeFinance) fetchList("debts", DebtRecord::class.java) else emptyList()
+
+            val productTransactions = if (options.includeTransactions) fetchList("product_transactions", ProductTransaction::class.java) else emptyList()
+
+            Result.success(
+                DatabaseBackupPayload(
+                    version = 2,
+                    exportedAt = System.currentTimeMillis(),
+                    storeProfile = storeProfile,
+                    categories = categories,
+                    products = products,
+                    discountPackages = discountPackages,
+                    priceTiers = priceTiers,
+                    customers = customers,
+                    suppliers = suppliers,
+                    operators = operators,
+                    cashboxes = cashboxes,
+                    cashFlows = cashFlows,
+                    productTransactions = productTransactions,
+                    financialTransactions = financialTransactions,
+                    debts = debts
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreFullDatabase(
+        payload: DatabaseBackupPayload,
+        mode: RestoreMode,
+        options: BackupScopeOptions = BackupScopeOptions()
+    ): Result<RestoreExecutionSummary> {
+        var currentPath = "users/unauthenticated/restore"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            val details = linkedMapOf<String, Int>()
+            var skippedCount = 0
+
+            val collectionsToProcess = mutableListOf<String>()
+            if (options.includeStoreProfile && payload.storeProfile != null) {
+                collectionsToProcess.add("store_profile")
+            }
+            if (options.includeMasterData) {
+                collectionsToProcess.addAll(
+                    listOf(
+                        "categories",
+                        "products",
+                        "discount_packages",
+                        "price_tiers",
+                        "customers",
+                        "suppliers",
+                        "operators"
+                    )
+                )
+            }
+            if (options.includeFinance) {
+                collectionsToProcess.addAll(
+                    listOf("cashboxes", "cash_flows", "financial_transactions", "debts")
+                )
+            }
+            if (options.includeTransactions) {
+                collectionsToProcess.add("product_transactions")
+            }
+
+            if (collectionsToProcess.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Pilih minimal satu bagian data untuk dipulihkan."))
+            }
+
+            val existingIdsByCollection = mutableMapOf<String, Set<String>>()
+
+            if (mode == RestoreMode.REPLACE_ALL) {
+                val refsToDelete = mutableListOf<DocumentReference>()
+                for (col in collectionsToProcess) {
+                    currentPath = "users/$uid/$col"
+                    val snap = userRef.collection(col).get().await()
+                    snap.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                refsToDelete.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it) }
+                    batch.commit().await()
+                }
+            } else {
+                for (col in collectionsToProcess) {
+                    currentPath = "users/$uid/$col"
+                    val snap = userRef.collection(col).get().await()
+                    existingIdsByCollection[col] = snap.documents.map { it.id }.toSet()
+                }
+            }
+
+            val setWrites = mutableListOf<Pair<DocumentReference, Map<String, Any>>>()
+            var storeProfileUpdate: Pair<DocumentReference, Map<String, Any>>? = null
+
+            if (options.includeStoreProfile && payload.storeProfile != null) {
+                val ref = userRef.collection("store_profile").document("main")
+                val existsInMerge = mode == RestoreMode.MERGE_MISSING &&
+                    ("main" in existingIdsByCollection["store_profile"].orEmpty())
+                if (existsInMerge) {
+                    storeProfileUpdate = ref to payload.storeProfile.toUpdateMap()
+                } else {
+                    setWrites.add(ref to payload.storeProfile.toCreateMap(uid))
+                }
+                details["Profil Toko"] = 1
+            }
+
+            fun <T> enqueueCollection(
+                collectionName: String,
+                label: String,
+                items: List<T>,
+                idProvider: (T) -> String,
+                mapBuilder: (T) -> Map<String, Any>
+            ) {
+                if (items.isEmpty()) return
+                val colRef = userRef.collection(collectionName)
+                val existingIds = existingIdsByCollection[collectionName].orEmpty()
+                var added = 0
+                for (item in items) {
+                    val safeId = DatabaseBackupCodec.sanitizeDocId(idProvider(item))
+                    if (mode == RestoreMode.MERGE_MISSING && safeId.isNotBlank() && safeId in existingIds) {
+                        skippedCount++
+                        continue
+                    }
+                    val docRef = if (safeId.isNotBlank()) colRef.document(safeId) else colRef.document()
+                    setWrites.add(docRef to mapBuilder(item))
+                    added++
+                }
+                if (added > 0) details[label] = added
+            }
+
+            if (options.includeMasterData) {
+                enqueueCollection("categories", "Kategori", payload.categories, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("products", "Produk", payload.products, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("discount_packages", "Paket Diskon", payload.discountPackages, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("price_tiers", "Level Harga", payload.priceTiers, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("customers", "Customer", payload.customers, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("suppliers", "Supplier", payload.suppliers, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("operators", "Operator", payload.operators, { it.id }) { it.toCreateMap(uid) }
+            }
+
+            val fallbackCashboxId = payload.cashboxes.firstOrNull()?.id?.ifBlank { "main_cash" } ?: "main_cash"
+
+            if (options.includeFinance) {
+                enqueueCollection("cashboxes", "Cashbox", payload.cashboxes, { it.id }) { it.toCreateMap(uid) }
+                enqueueCollection("cash_flows", "Arus Kas", payload.cashFlows, { it.id }) { flow ->
+                    val resolved = if (flow.cashboxId.isBlank()) flow.copy(cashboxId = fallbackCashboxId) else flow
+                    resolved.toCreateMap(uid)
+                }
+                enqueueCollection("financial_transactions", "Transaksi Keuangan", payload.financialTransactions, { it.id }) { ft ->
+                    val resolved = if (ft.cashboxId.isBlank()) ft.copy(cashboxId = fallbackCashboxId) else ft
+                    resolved.toCreateMap(uid)
+                }
+                enqueueCollection("debts", "Hutang & Piutang", payload.debts, { it.id }) { it.toCreateMap(uid) }
+            }
+
+            if (options.includeTransactions) {
+                enqueueCollection("product_transactions", "Transaksi Produk", payload.productTransactions, { it.id }) {
+                    it.toCreateMap(uid)
+                }
+            }
+
+            if (storeProfileUpdate != null) {
+                currentPath = storeProfileUpdate.first.path
+                storeProfileUpdate.first.update(storeProfileUpdate.second).await()
+            }
+
+            setWrites.chunked(400).forEach { chunk ->
+                currentPath = chunk.first().first.path
+                val batch = db.batch()
+                chunk.forEach { (ref, map) -> batch.set(ref, map) }
+                batch.commit().await()
+            }
+
+            val restoredCount = details.values.sum()
+            Result.success(
+                RestoreExecutionSummary(
+                    mode = mode,
+                    restoredCount = restoredCount,
+                    skippedCount = skippedCount,
+                    details = details
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(e)
+        }
+    }
+
     fun buildBackupJson(
         storeProfile: StoreProfile,
         categories: List<Category>,
@@ -824,174 +1056,36 @@ class PosRepository(
         suppliers: List<Supplier>,
         operators: List<Operator>,
         cashboxes: List<Cashbox>,
-        debts: List<DebtRecord>
+        cashFlows: List<CashFlow> = emptyList(),
+        productTransactions: List<ProductTransaction> = emptyList(),
+        financialTransactions: List<FinancialTransaction> = emptyList(),
+        debts: List<DebtRecord> = emptyList()
     ): String {
-        val root = JSONObject()
-        root.put("version", 1)
-        root.put("exportedAt", System.currentTimeMillis())
-        root.put("storeProfile", JSONObject().apply {
-            put("storeName", storeProfile.storeName)
-            put("tagline", storeProfile.tagline)
-            put("phone", storeProfile.phone)
-            put("email", storeProfile.email)
-            put("address", storeProfile.address)
-            put("taxPercent", storeProfile.taxPercent)
-            put("receiptFooter", storeProfile.receiptFooter)
-            put("queuePrefix", storeProfile.queuePrefix)
-            put("queueEnabled", storeProfile.queueEnabled)
-            put("posMode", storeProfile.posMode)
-        })
-        root.put("categories", JSONArray(categories.map { c ->
-            JSONObject().apply { put("name", c.name); put("colorHex", c.colorHex) }
-        }))
-        root.put("products", JSONArray(products.map { p ->
-            JSONObject().apply {
-                put("name", p.name); put("sku", p.sku); put("barcode", p.barcode)
-                put("categoryName", p.categoryName); put("buyPrice", p.buyPrice)
-                put("sellPrice", p.sellPrice); put("stock", p.stock)
-                put("minStock", p.minStock); put("unit", p.unit); put("active", p.active)
-            }
-        }))
-        root.put("discountPackages", JSONArray(discountPackages.map { d ->
-            JSONObject().apply {
-                put("name", d.name); put("discountType", d.discountType)
-                put("discountValue", d.discountValue); put("minPurchase", d.minPurchase); put("active", d.active)
-            }
-        }))
-        root.put("priceTiers", JSONArray(priceTiers.map { t ->
-            JSONObject().apply {
-                put("name", t.name); put("adjustmentPercent", t.adjustmentPercent); put("description", t.description)
-            }
-        }))
-        root.put("customers", JSONArray(customers.map { c ->
-            JSONObject().apply {
-                put("name", c.name); put("phone", c.phone); put("address", c.address)
-                put("priceTierName", c.priceTierName); put("notes", c.notes)
-            }
-        }))
-        root.put("suppliers", JSONArray(suppliers.map { s ->
-            JSONObject().apply {
-                put("name", s.name); put("company", s.company); put("phone", s.phone)
-                put("address", s.address); put("notes", s.notes)
-            }
-        }))
-        root.put("operators", JSONArray(operators.map { o ->
-            JSONObject().apply {
-                put("name", o.name); put("role", o.role); put("phone", o.phone); put("active", o.active)
-            }
-        }))
-        root.put("cashboxes", JSONArray(cashboxes.map { b ->
-            JSONObject().apply {
-                put("name", b.name); put("boxType", b.boxType); put("balance", b.balance); put("defaultBox", b.defaultBox)
-            }
-        }))
-        root.put("debts", JSONArray(debts.map { d ->
-            JSONObject().apply {
-                put("kind", d.kind); put("contactName", d.contactName); put("contactPhone", d.contactPhone)
-                put("totalAmount", d.totalAmount); put("paidAmount", d.paidAmount)
-                put("status", d.status); put("dueDateText", d.dueDateText); put("notes", d.notes)
-            }
-        }))
-        return root.toString(2)
+        val payload = DatabaseBackupPayload(
+            version = 2,
+            exportedAt = System.currentTimeMillis(),
+            storeProfile = storeProfile,
+            categories = categories,
+            products = products,
+            discountPackages = discountPackages,
+            priceTiers = priceTiers,
+            customers = customers,
+            suppliers = suppliers,
+            operators = operators,
+            cashboxes = cashboxes,
+            cashFlows = cashFlows,
+            productTransactions = productTransactions,
+            financialTransactions = financialTransactions,
+            debts = debts
+        )
+        return DatabaseBackupCodec.encodeBackupJson(payload)
     }
 
     suspend fun importBackupJson(jsonString: String): Result<Int> {
-        return try {
-            val uid = requireUserId()
-            val root = JSONObject(jsonString)
-            var count = 0
-            val writes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
-
-            root.optJSONArray("categories")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ref = userDoc(uid).collection("categories").document()
-                    writes.add(ref to Category(name = o.optString("name", "Kategori"), colorHex = o.optString("colorHex", "#0B4F3F")).toCreateMap(uid))
-                    count++
-                }
-            }
-            root.optJSONArray("products")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ref = userDoc(uid).collection("products").document()
-                    writes.add(
-                        ref to Product(
-                            name = o.optString("name", "Produk"),
-                            sku = o.optString("sku", ""),
-                            barcode = o.optString("barcode", ""),
-                            categoryName = o.optString("categoryName", "Umum"),
-                            buyPrice = o.optDouble("buyPrice", 0.0),
-                            sellPrice = o.optDouble("sellPrice", 0.0),
-                            stock = o.optLong("stock", 0L),
-                            minStock = o.optLong("minStock", 5L),
-                            unit = o.optString("unit", "Pcs"),
-                            active = o.optBoolean("active", true)
-                        ).toCreateMap(uid)
-                    )
-                    count++
-                }
-            }
-            root.optJSONArray("customers")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ref = userDoc(uid).collection("customers").document()
-                    writes.add(
-                        ref to Customer(
-                            name = o.optString("name", "Pelanggan"),
-                            phone = o.optString("phone", ""),
-                            address = o.optString("address", ""),
-                            priceTierName = o.optString("priceTierName", "Reguler"),
-                            notes = o.optString("notes", "")
-                        ).toCreateMap(uid)
-                    )
-                    count++
-                }
-            }
-            root.optJSONArray("suppliers")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ref = userDoc(uid).collection("suppliers").document()
-                    writes.add(
-                        ref to Supplier(
-                            name = o.optString("name", "Supplier"),
-                            company = o.optString("company", ""),
-                            phone = o.optString("phone", ""),
-                            address = o.optString("address", ""),
-                            notes = o.optString("notes", "")
-                        ).toCreateMap(uid)
-                    )
-                    count++
-                }
-            }
-            root.optJSONArray("discountPackages")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ref = userDoc(uid).collection("discount_packages").document()
-                    writes.add(
-                        ref to DiscountPackage(
-                            name = o.optString("name", "Diskon"),
-                            discountType = o.optString("discountType", "PERCENT"),
-                            discountValue = o.optDouble("discountValue", 0.0),
-                            minPurchase = o.optDouble("minPurchase", 0.0),
-                            active = o.optBoolean("active", true)
-                        ).toCreateMap(uid)
-                    )
-                    count++
-                }
-            }
-
-            writes.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { (ref, map) -> batch.set(ref, map) }
-                batch.commit().await()
-            }
-            Result.success(count)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/import")
-            Result.failure(e)
-        }
+        val decoded = DatabaseBackupCodec.decodeBackupJson(jsonString)
+            .getOrElse { return Result.failure(it) }
+        return restoreFullDatabase(decoded, RestoreMode.MERGE_MISSING, BackupScopeOptions())
+            .map { it.restoredCount }
     }
 
     private suspend fun saveGeneric(

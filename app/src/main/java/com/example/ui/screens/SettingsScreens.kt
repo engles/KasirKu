@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     viewModel: PosViewModel,
+    onOpenBackupRestore: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -399,6 +400,11 @@ fun SettingsScreen(
             ) { showPasswordDialog = true }
 
             SettingsSectionLabel("Backup, Transfer & Reset")
+            SettingsRowItem(
+                Icons.Filled.Storage,
+                "Backup & Restore Database",
+                "Cadangkan & pulihkan menyeluruh semua data toko, stok & transaksi"
+            ) { onOpenBackupRestore() }
             SettingsRowItem(Icons.Filled.CloudUpload, "Backup GoogleDrive", "Kirim file backup JSON ke Google Drive") {
                 val json = viewModel.buildBackupJsonString()
                 ReceiptSharePrinterHelper.shareCacheFile(

@@ -6,7 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.*
 import com.example.data.repository.PosRepository
+import com.example.util.BackupScopeOptions
+import com.example.util.DatabaseBackupCodec
+import com.example.util.DatabaseBackupPayload
 import com.example.util.DeviceInfoHelper
+import com.example.util.RestoreExecutionSummary
+import com.example.util.RestoreMode
 import com.example.util.SalesReturnHelper
 import com.example.util.StockValidationHelper
 import com.example.util.formatQueueCode
@@ -50,6 +55,15 @@ data class PosRegisterUiState(
     val statusMessage: String? = null
 )
 
+data class BackupRestoreUiState(
+    val isExporting: Boolean = false,
+    val isRestoring: Boolean = false,
+    val previewPayload: DatabaseBackupPayload? = null,
+    val previewFileName: String = "",
+    val lastRestoreSummary: RestoreExecutionSummary? = null,
+    val errorMessage: String? = null
+)
+
 class PosViewModel(
     private val repository: PosRepository,
     private val currentUserId: String
@@ -57,6 +71,9 @@ class PosViewModel(
 
     private val _registerState = MutableStateFlow(PosRegisterUiState())
     val registerState: StateFlow<PosRegisterUiState> = _registerState.asStateFlow()
+
+    private val _backupRestoreState = MutableStateFlow(BackupRestoreUiState())
+    val backupRestoreState: StateFlow<BackupRestoreUiState> = _backupRestoreState.asStateFlow()
 
     val storeProfileState: StateFlow<UiState<StoreProfile>> =
         repository.observeStoreProfile(currentUserId).toUiState("Profil Toko")
@@ -635,6 +652,86 @@ class PosViewModel(
         }
     }
 
+    suspend fun exportFullBackupJsonString(
+        options: BackupScopeOptions = BackupScopeOptions()
+    ): Result<String> {
+        _backupRestoreState.update { it.copy(isExporting = true, errorMessage = null) }
+        val result = repository.fetchFullDatabaseBackup(options).map { payload ->
+            DatabaseBackupCodec.encodeBackupJson(payload, options)
+        }
+        _backupRestoreState.update { state ->
+            state.copy(
+                isExporting = false,
+                errorMessage = result.exceptionOrNull()?.localizedMessage
+            )
+        }
+        return result
+    }
+
+    fun loadBackupPreviewFromJson(fileName: String, json: String) {
+        DatabaseBackupCodec.decodeBackupJson(json).fold(
+            onSuccess = { payload ->
+                _backupRestoreState.update {
+                    it.copy(
+                        previewPayload = payload,
+                        previewFileName = fileName.ifBlank { "backup_kasirku.json" },
+                        lastRestoreSummary = null,
+                        errorMessage = null
+                    )
+                }
+            },
+            onFailure = { err ->
+                _backupRestoreState.update {
+                    it.copy(
+                        previewPayload = null,
+                        previewFileName = "",
+                        errorMessage = err.localizedMessage ?: "File backup JSON tidak valid."
+                    )
+                }
+                showMessage("File backup tidak valid: ${err.localizedMessage}")
+            }
+        )
+    }
+
+    fun clearBackupPreview() {
+        _backupRestoreState.update {
+            it.copy(previewPayload = null, previewFileName = "", lastRestoreSummary = null, errorMessage = null)
+        }
+    }
+
+    fun executeRestoreFromPreview(mode: RestoreMode, options: BackupScopeOptions) {
+        val payload = _backupRestoreState.value.previewPayload ?: run {
+            showMessage("Pilih file backup JSON terlebih dahulu")
+            return
+        }
+        viewModelScope.launch {
+            _backupRestoreState.update {
+                it.copy(isRestoring = true, errorMessage = null, lastRestoreSummary = null)
+            }
+            repository.restoreFullDatabase(payload, mode, options).fold(
+                onSuccess = { summary ->
+                    _backupRestoreState.update {
+                        it.copy(
+                            isRestoring = false,
+                            lastRestoreSummary = summary,
+                            errorMessage = null
+                        )
+                    }
+                    showMessage("Restore selesai: ${summary.restoredCount} data dipulihkan")
+                },
+                onFailure = { err ->
+                    _backupRestoreState.update {
+                        it.copy(
+                            isRestoring = false,
+                            errorMessage = err.localizedMessage ?: "Gagal memulihkan database."
+                        )
+                    }
+                    showMessage("Gagal restore database: ${err.localizedMessage}")
+                }
+            )
+        }
+    }
+
     fun buildBackupJsonString(): String {
         val store = (storeProfileState.value as? UiState.Success)?.data ?: StoreProfile()
         val cats = (categoriesState.value as? UiState.Success)?.data.orEmpty()
@@ -645,8 +742,25 @@ class PosViewModel(
         val supps = (suppliersState.value as? UiState.Success)?.data.orEmpty()
         val ops = (operatorsState.value as? UiState.Success)?.data.orEmpty()
         val boxes = (cashboxesState.value as? UiState.Success)?.data.orEmpty()
+        val flows = (cashFlowsState.value as? UiState.Success)?.data.orEmpty()
+        val prodTxs = (productTransactionsState.value as? UiState.Success)?.data.orEmpty()
+        val finTxs = (financialTransactionsState.value as? UiState.Success)?.data.orEmpty()
         val debts = (debtsState.value as? UiState.Success)?.data.orEmpty()
-        return repository.buildBackupJson(store, cats, prods, pkgs, tiers, custs, supps, ops, boxes, debts)
+        return repository.buildBackupJson(
+            storeProfile = store,
+            categories = cats,
+            products = prods,
+            discountPackages = pkgs,
+            priceTiers = tiers,
+            customers = custs,
+            suppliers = supps,
+            operators = ops,
+            cashboxes = boxes,
+            cashFlows = flows,
+            productTransactions = prodTxs,
+            financialTransactions = finTxs,
+            debts = debts
+        )
     }
 
     private fun launchMutation(successMsg: String, block: suspend () -> Result<Unit>) {

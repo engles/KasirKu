@@ -315,7 +315,8 @@ fun ManageHubScreen(
 fun ReportsAndSettingsHubScreen(
     viewModel: PosViewModel,
     onOpenReports: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenBackupRestore: () -> Unit = {}
 ) {
     val (store, activeOp, hidden) = rememberRoleMenuContext(viewModel)
     val activeRole = activeOp?.role ?: "OWNER"
@@ -392,6 +393,12 @@ fun ReportsAndSettingsHubScreen(
         if (showSettings) {
             Spacer(modifier = Modifier.height(8.dp))
             Text("Pengaturan & Cadangan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            MenuHubTile(
+                title = "Backup & Restore Database",
+                subtitle = "Cadangkan & pulihkan penuh seluruh produk, stok, kas & transaksi",
+                icon = Icons.Filled.Backup,
+                onClick = onOpenBackupRestore
+            )
             MenuHubTile(
                 title = "Semua Pengaturan Toko",
                 subtitle = "${store.storeName} • Menu Role, Printer, Perangkat, Backup & Logout",

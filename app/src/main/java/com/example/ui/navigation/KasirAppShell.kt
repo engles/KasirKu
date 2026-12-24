@@ -41,6 +41,7 @@ object KasirRoutes {
     const val FINANCE = "finance/{tab}"
     const val REPORTS = "reports/{tab}"
     const val SETTINGS = "settings"
+    const val BACKUP_RESTORE = "backup_restore"
 
     fun productTx(type: String, showHistory: Boolean = false) = "product_tx/$type?history=$showHistory"
     fun financialTx(type: String) = "financial_tx/$type"
@@ -203,7 +204,8 @@ fun KasirAppShell(
                         ReportsAndSettingsHubScreen(
                             viewModel = viewModel,
                             onOpenReports = { tab -> navController.navigate(KasirRoutes.reports(tab)) },
-                            onOpenSettings = { navController.navigate(KasirRoutes.SETTINGS) }
+                            onOpenSettings = { navController.navigate(KasirRoutes.SETTINGS) },
+                            onOpenBackupRestore = { navController.navigate(KasirRoutes.BACKUP_RESTORE) }
                         )
                     }
                     composable(
@@ -282,6 +284,13 @@ fun KasirAppShell(
                     }
                     composable(KasirRoutes.SETTINGS) {
                         SettingsScreen(
+                            viewModel = viewModel,
+                            onOpenBackupRestore = { navController.navigate(KasirRoutes.BACKUP_RESTORE) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable(KasirRoutes.BACKUP_RESTORE) {
+                        BackupRestoreScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() }
                         )
