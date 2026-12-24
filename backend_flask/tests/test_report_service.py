@@ -1,4 +1,6 @@
+import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +10,11 @@ REPO_ROOT = BACKEND_ROOT.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from kasirku_reports.env_and_session import (  # noqa: E402
+    FileSessionStore,
+    load_dotenv_file,
+    resolve_secret_key,
+)
 from kasirku_reports.firestore_client import (  # noqa: E402
     decode_firestore_document,
     decode_firestore_value,
@@ -302,6 +309,43 @@ class KasirKuBackendTests(unittest.TestCase):
         self.assertEqual(normalized["products"][0]["id"], "prod_1")
         self.assertEqual(normalized["cashboxes"][0]["id"], "box_1")
 
+    def test_dotenv_loader_secret_key_and_file_session_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            env_file = tmp_dir / ".env"
+            env_file.write_text(
+                '# comment\nKASIRKU_TEST_VAR="hello_pa"\nexport KASIRKU_TEST_QUOTED=\'world\'\n',
+                encoding="utf-8",
+            )
+            os.environ.pop("KASIRKU_TEST_VAR", None)
+            os.environ.pop("KASIRKU_TEST_QUOTED", None)
+            load_dotenv_file(env_file)
+            self.assertEqual(os.environ.get("KASIRKU_TEST_VAR"), "hello_pa")
+            self.assertEqual(os.environ.get("KASIRKU_TEST_QUOTED"), "world")
+            os.environ.pop("KASIRKU_TEST_VAR", None)
+            os.environ.pop("KASIRKU_TEST_QUOTED", None)
+
+            prev_secret = os.environ.pop("FLASK_SECRET_KEY", None)
+            try:
+                k1 = resolve_secret_key(tmp_dir)
+                k2 = resolve_secret_key(tmp_dir)
+                self.assertEqual(k1, k2)
+                self.assertGreaterEqual(len(k1), 32)
+            finally:
+                if prev_secret is not None:
+                    os.environ["FLASK_SECRET_KEY"] = prev_secret
+
+            store = FileSessionStore(store_dir=tmp_dir / "sessions")
+            sid = "valid_session_id_1234567890"
+            store.save(sid, {"authMode": "backup", "uid": "u1"})
+            loaded = store.get(sid)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["uid"], "u1")
+            self.assertIsNone(store.get("../escape_attempt_12345"))
+            store.delete(sid)
+            self.assertIsNone(store.get(sid))
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -19,18 +19,18 @@ class FirebaseAppConfig:
 
 
 def load_firebase_config(repo_root: Path | None = None) -> FirebaseAppConfig:
-    """Loads Firebase project settings from environment variables or repository config files."""
+    """Loads Firebase project settings from environment variables or config files."""
+    backend_dir = Path(__file__).resolve().parents[1]
     root = repo_root or Path(__file__).resolve().parents[2]
+    search_dirs = [backend_dir, root, root / "app"]
 
     project_id = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
     web_api_key = os.environ.get("FIREBASE_WEB_API_KEY", "").strip()
     google_web_client_id = os.environ.get("GOOGLE_WEB_CLIENT_ID", "").strip()
     database_id = os.environ.get("FIRESTORE_DATABASE_ID", "").strip()
 
-    gs_path = root / "google-services.json"
-    if not gs_path.exists():
-        gs_path = root / "app" / "google-services.json"
-    if gs_path.exists() and (not project_id or not web_api_key or not google_web_client_id):
+    gs_path = next((d / "google-services.json" for d in search_dirs if (d / "google-services.json").exists()), None)
+    if gs_path is not None and (not project_id or not web_api_key or not google_web_client_id):
         try:
             gs_data = json.loads(gs_path.read_text(encoding="utf-8"))
             project_info = gs_data.get("project_info", {})
@@ -51,8 +51,8 @@ def load_firebase_config(repo_root: Path | None = None) -> FirebaseAppConfig:
         except (OSError, json.JSONDecodeError):
             pass
 
-    fb_path = root / "firebase.json"
-    if fb_path.exists() and not database_id:
+    fb_path = next((d / "firebase.json" for d in search_dirs if (d / "firebase.json").exists()), None)
+    if fb_path is not None and not database_id:
         try:
             fb_data = json.loads(fb_path.read_text(encoding="utf-8"))
             firestore_cfg = fb_data.get("firestore", [])

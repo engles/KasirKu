@@ -13,7 +13,57 @@ Semua laporan mendukung **ekspor CSV** (kompatibel Excel UTF-8 BOM) serta **Ceta
 
 ---
 
-## Cara Menjalankan
+## Upload & Deploy di PythonAnywhere
+
+Struktur folder ini sudah dilengkapi `wsgi.py`, pemuat `.env` otomatis, `ProxyFix` untuk HTTPS, dan penyimpanan sesi lintas-*worker* sehingga siap langsung diunggah ke **PythonAnywhere**.
+
+### 1. Siapkan File di PythonAnywhere
+1. Unggah isi folder `backend_flask/` ke direktori home Anda di PythonAnywhere, misalnya `/home/<username>/kasirku-backend` (bisa melalui **Files → Upload a file** dalam bentuk ZIP lalu `unzip`, atau `git clone`).
+2. Pastikan konfigurasi Firebase tersedia dengan **salah satu** cara berikut:
+   - Salin `google-services.json` dan `firebase.json` dari root repositori ke dalam `/home/<username>/kasirku-backend/`, **atau**
+   - Salin `.env.example` menjadi `.env` lalu isi `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `FIREBASE_WEB_API_KEY`, dan `GOOGLE_WEB_CLIENT_ID`.
+3. Pada file `.env`, isi `FLASK_SECRET_KEY` dengan string acak panjang dan atur `FLASK_COOKIE_SECURE=true` (karena PythonAnywhere melayani traffic melalui HTTPS):
+   ```bash
+   cd ~/kasirku-backend
+   cp .env.example .env
+   python3 -c "import secrets; print('FLASK_SECRET_KEY=' + secrets.token_hex(32))" >> .env
+   echo "FLASK_COOKIE_SECURE=true" >> .env
+   ```
+
+### 2. Buat Virtualenv & Pasang Dependensi
+Di **Bash console** PythonAnywhere:
+```bash
+mkvirtualenv kasirku-env --python=python3.11
+pip install -r ~/kasirku-backend/requirements.txt
+```
+*(Jika virtualenv sudah ada sebelumnya: `workon kasirku-env`.)*
+
+### 3. Konfigurasi Tab Web & File WSGI
+1. Buka menu **Web → Add a new web app → Manual configuration → Python 3.11**.
+2. Pada bagian **Virtualenv**, masukkan `/home/<username>/.virtualenvs/kasirku-env`.
+3. Pada bagian **Code → Source code**, isi `/home/<username>/kasirku-backend`.
+4. Klik link **WSGI configuration file** (`/var/www/<username>_pythonanywhere_com_wsgi.py`), hapus isinya, dan ganti dengan:
+   ```python
+   import sys
+   path = "/home/<username>/kasirku-backend"
+   if path not in sys.path:
+       sys.path.insert(0, path)
+
+   from wsgi import application
+   ```
+   *(Ganti `<username>` dengan username PythonAnywhere Anda.)*
+5. Klik tombol **Reload `<username>.pythonanywhere.com`**.
+
+### 4. Daftarkan Domain PythonAnywhere di Firebase Authentication
+Agar tombol **Masuk dengan Google** di halaman `/login` tidak ditolak oleh Firebase:
+1. Buka **Firebase Console → Authentication → Settings → Authorized domains**.
+2. Klik **Add domain** dan tambahkan `<username>.pythonanywhere.com`.
+
+> **Catatan Akun Gratis PythonAnywhere:** Akses keluar ke `*.googleapis.com` diizinkan melalui proxy bawaan PythonAnywhere, dan bila diperlukan seluruh laporan tetap dapat dibuka secara offline lewat tab **Upload Backup JSON** (`kasirku_backup_*.json`).
+
+---
+
+## Menjalankan Secara Lokal
 
 ```bash
 cd backend_flask
@@ -25,27 +75,6 @@ python3 app.py
 ```
 
 Buka browser di **`http://localhost:5000`**.
-
-### Menjalankan dengan Gunicorn (Production)
-
-```bash
-cd backend_flask
-FLASK_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
-  gunicorn -w 2 -b 0.0.0.0:5000 app:app
-```
-
----
-
-## Autentikasi & Sumber Data
-
-Halaman `/login` menyediakan dua cara masuk:
-
-1. **Akun Firebase (Google Sign-In / Email & Kata Sandi)**  
-   - Membaca data langsung dari Firestore (`users/{uid}/...`) menggunakan ID token pengguna yang diverifikasi lewat Firebase Identity Toolkit.
-   - Konfigurasi otomatis diambil dari `../google-services.json` dan `../firebase.json` atau melalui variabel lingkungan di `.env`.
-   - *Catatan Google Sign-In di domain baru:* pastikan domain host Anda (mis. `localhost` atau domain server Anda) terdaftar di **Firebase Console → Authentication → Settings → Authorized domains**.
-2. **Upload Backup JSON (`kasirku_backup_*.json`)**  
-   - Ekspor data dari aplikasi Android melalui **Pengaturan → Cadangkan & Pulihkan Data**, lalu unggah ke halaman login untuk meninjau seluruh laporan tanpa koneksi Firebase.
 
 ---
 

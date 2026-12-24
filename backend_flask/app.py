@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import os
 import secrets
 import time
+import json
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
@@ -18,7 +18,13 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from kasirku_reports.env_and_session import (
+    FileSessionStore,
+    load_dotenv_file,
+    resolve_secret_key,
+)
 from kasirku_reports.firestore_client import FirestoreRestClient, load_firebase_config
 from kasirku_reports.report_service import (
     build_balance_report_csv,
@@ -39,12 +45,15 @@ from kasirku_reports.report_service import (
 BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent
 
+load_dotenv_file(BASE_DIR / ".env")
+
 app = Flask(
     __name__,
     template_folder=str(BASE_DIR / "templates"),
     static_folder=str(BASE_DIR / "static"),
 )
-app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+app.secret_key = resolve_secret_key(BASE_DIR)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB max backup upload
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -53,48 +62,33 @@ app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_COOKIE_SECURE", "").
 firebase_config = load_firebase_config(REPO_ROOT)
 firestore_client = FirestoreRestClient(firebase_config)
 
-# Server-side session store so tokens and uploaded backup datasets never exceed Flask's 4 KB cookie cap.
-_SESSION_STORE: dict[str, dict[str, Any]] = {}
+# Cross-worker file-backed session store so PythonAnywhere/Gunicorn workers share sessions & avoid 4 KB cookie limits.
+_SESSION_STORE = FileSessionStore(idle_ttl_seconds=12 * 3600.0)
 _DATASET_CACHE_TTL_SECONDS = 60.0
-_SESSION_IDLE_TTL_SECONDS = 12 * 3600.0
-
-
-def _prune_stale_sessions() -> None:
-    now = time.time()
-    expired = [
-        sid
-        for sid, entry in _SESSION_STORE.items()
-        if now - float(entry.get("lastAccess", 0.0)) > _SESSION_IDLE_TTL_SECONDS
-    ]
-    for sid in expired:
-        _SESSION_STORE.pop(sid, None)
 
 
 def _get_current_session_data() -> dict[str, Any] | None:
-    _prune_stale_sessions()
+    _SESSION_STORE.prune()
     sid = session.get("sid")
-    if not sid or sid not in _SESSION_STORE:
+    if not sid or not isinstance(sid, str):
         return None
-    entry = _SESSION_STORE[sid]
-    entry["lastAccess"] = time.time()
-    return entry
+    return _SESSION_STORE.get(sid)
 
 
 def _create_server_session(payload: dict[str, Any]) -> str:
     old_sid = session.get("sid")
-    if old_sid:
-        _SESSION_STORE.pop(old_sid, None)
+    if isinstance(old_sid, str) and old_sid:
+        _SESSION_STORE.delete(old_sid)
     sid = secrets.token_urlsafe(32)
-    payload["lastAccess"] = time.time()
-    _SESSION_STORE[sid] = payload
+    _SESSION_STORE.save(sid, payload)
     session["sid"] = sid
     return sid
 
 
 def _clear_server_session() -> None:
     sid = session.get("sid")
-    if sid:
-        _SESSION_STORE.pop(sid, None)
+    if isinstance(sid, str) and sid:
+        _SESSION_STORE.delete(sid)
     session.clear()
 
 
@@ -111,6 +105,9 @@ def _get_dataset_for_session(entry: dict[str, Any], force_refresh: bool = False)
     dataset = firestore_client.fetch_all_report_data(entry["uid"], entry["idToken"])
     entry["dataset"] = dataset
     entry["datasetFetchedAt"] = now
+    sid = session.get("sid")
+    if isinstance(sid, str) and sid:
+        _SESSION_STORE.save(sid, entry)
     return dataset
 
 
