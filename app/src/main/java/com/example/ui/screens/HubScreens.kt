@@ -324,7 +324,8 @@ fun ReportsAndSettingsHubScreen(
         "LAPORAN_HARIAN",
         "LAPORAN_BULANAN",
         "LAPORAN_TAHUNAN",
-        "LAPORAN_SALDO"
+        "LAPORAN_SALDO",
+        "LAPORAN_MUTASI_STOK"
     ).any { it !in hidden }
     val showSettings = "PENGATURAN" !in hidden
 
@@ -371,6 +372,14 @@ fun ReportsAndSettingsHubScreen(
             }
             if ("LAPORAN_SALDO" !in hidden) {
                 MenuHubTile("Laporan Saldo", "Posisi saldo kas, piutang & hutang", Icons.Filled.AccountBalanceWallet, onClick = { onOpenReports("SALDO") })
+            }
+            if ("LAPORAN_MUTASI_STOK" !in hidden) {
+                MenuHubTile(
+                    "Laporan Mutasi Stok",
+                    "Riwayat stok masuk, keluar, retur & rekap per produk (PDF A4)",
+                    Icons.Filled.Inventory,
+                    onClick = { onOpenReports("MUTASI_STOK") }
+                )
             }
             MenuHubTile(
                 "Laporan Arus Kas",

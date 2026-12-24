@@ -17,6 +17,7 @@ import com.example.util.DeviceInfoHelper
 import com.example.util.PinSecurityHelper
 import com.example.util.ReceiptSharePrinterHelper
 import com.example.util.SalesReturnHelper
+import com.example.util.StockMutationPdfHelper
 import com.example.util.StockValidationHelper
 import com.example.util.formatPrintTimestamp
 import org.junit.Assert.assertEquals
@@ -746,5 +747,147 @@ class PosFeaturesRobolectricTest {
         assertFalse(SalesReturnHelper.isGoodsReturn(cashReturnTx))
         assertEquals(-2L, SalesReturnHelper.stockDeltaForLine(goodsReturnTx, 2L))
         assertEquals(2L, SalesReturnHelper.stockDeltaForLine(cashReturnTx, 2L))
+    }
+
+    @Test
+    fun `stock mutation report aggregates in out returns per product and renders A4 bitmaps`() {
+        val now = System.currentTimeMillis()
+        val lastYear = now - 400L * 86_400_000L
+
+        val prodKopi = Product(id = "p_kopi", name = "Kopi Tubruk", stock = 12L, unit = "Pack", active = true)
+        val prodGula = Product(id = "p_gula", name = "Gula Aren", stock = 5L, unit = "Botol", active = true)
+        val products = listOf(prodKopi, prodGula)
+
+        val txs = listOf(
+            // Purchase +10 Kopi, +4 Gula
+            ProductTransaction(
+                id = "t1",
+                invoiceNumber = "PO-001",
+                txType = "PEMBELIAN",
+                contactName = "Supplier Jaya",
+                epochMillis = now - 5000L,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 10L),
+                    TransactionLineItem(productId = "p_gula", productName = "Gula Aren", quantity = 4L)
+                )
+            ),
+            // Sale -3 Kopi, -1 Gula
+            ProductTransaction(
+                id = "t2",
+                invoiceNumber = "INV-001",
+                txType = "PENJUALAN",
+                contactName = "Budi",
+                epochMillis = now - 4000L,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 3L),
+                    TransactionLineItem(productId = "p_gula", productName = "Gula Aren", quantity = 1L)
+                )
+            ),
+            // Goods sales return -1 Kopi (replacement given reduces stock)
+            ProductTransaction(
+                id = "t3",
+                invoiceNumber = "RJ-001",
+                txType = "RETUR_PENJUALAN",
+                priceTierName = SalesReturnHelper.RETURN_KIND_BARANG,
+                discountName = "INV-001",
+                contactName = "Budi",
+                epochMillis = now - 3000L,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 1L)
+                )
+            ),
+            // Cash refund sales return +1 Gula
+            ProductTransaction(
+                id = "t4",
+                invoiceNumber = "RJ-002",
+                txType = "RETUR_PENJUALAN",
+                priceTierName = SalesReturnHelper.RETURN_KIND_UANG,
+                discountName = "INV-001",
+                contactName = "Budi",
+                epochMillis = now - 2000L,
+                items = listOf(
+                    TransactionLineItem(productId = "p_gula", productName = "Gula Aren", quantity = 1L)
+                )
+            ),
+            // Purchase return -2 Kopi
+            ProductTransaction(
+                id = "t5",
+                invoiceNumber = "RB-001",
+                txType = "RETUR_PEMBELIAN",
+                contactName = "Supplier Jaya",
+                epochMillis = now - 1000L,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 2L)
+                )
+            ),
+            // Old year transaction ignored in HARIAN
+            ProductTransaction(
+                id = "t_old",
+                invoiceNumber = "PO-OLD",
+                txType = "PEMBELIAN",
+                epochMillis = lastYear,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 50L)
+                )
+            )
+        )
+
+        val summaryAll = StockMutationPdfHelper.summarizeStockMutations(
+            transactions = txs,
+            products = products,
+            period = "HARIAN",
+            productId = "ALL",
+            nowMillis = now
+        )
+        // Total In: 10 + 4 + 1 = 15, Total Out: 3 + 1 + 1 + 2 = 7, Net: +8
+        // Current stock total: 12 + 5 = 17, Opening stock: 17 - 8 = 9
+        assertEquals(7, summaryAll.rows.size)
+        assertEquals(15L, summaryAll.totalIn)
+        assertEquals(7L, summaryAll.totalOut)
+        assertEquals(8L, summaryAll.netChange)
+        assertEquals(17L, summaryAll.totalCurrentStock)
+        assertEquals(9L, summaryAll.openingStock)
+
+        val kopiOnly = StockMutationPdfHelper.summarizeStockMutations(
+            transactions = txs,
+            products = products,
+            period = "HARIAN",
+            productId = "p_kopi",
+            nowMillis = now
+        )
+        // Kopi: +10 -3 -1 -2 = +4 net. Current = 12 => Opening = 8
+        assertEquals(4, kopiOnly.rows.size)
+        assertEquals(10L, kopiOnly.totalIn)
+        assertEquals(6L, kopiOnly.totalOut)
+        assertEquals(8L, kopiOnly.openingStock)
+        assertEquals(12L, kopiOnly.totalCurrentStock)
+        assertEquals(18L, kopiOnly.rows[0].runningStock)
+        assertEquals(15L, kopiOnly.rows[1].runningStock)
+        assertEquals(14L, kopiOnly.rows[2].runningStock)
+        assertEquals(12L, kopiOnly.rows[3].runningStock)
+
+        val store = StoreProfile(storeName = "KasirKu Gudang")
+        val csv = StockMutationPdfHelper.buildStockMutationCsv(summaryAll, store)
+        assertTrue(csv.contains("LAPORAN MUTASI STOK - KasirKu Gudang"))
+        assertTrue(csv.contains("Kopi Tubruk"))
+        assertTrue(csv.contains("Retur Jual (Barang)"))
+
+        val bitmaps = StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(summaryAll, store, scale = 1.0f)
+        assertEquals(1, bitmaps.size)
+        assertEquals(StockMutationPdfHelper.A4_WIDTH_PT, bitmaps.first().width)
+        assertEquals(StockMutationPdfHelper.A4_HEIGHT_PT, bitmaps.first().height)
+
+        val manyTxs = (1..24).map { idx ->
+            ProductTransaction(
+                id = "m_$idx",
+                invoiceNumber = "INV-M-$idx",
+                txType = "PENJUALAN",
+                epochMillis = now - (30 - idx) * 1000L,
+                items = listOf(TransactionLineItem(productId = "p_kopi", productName = "Kopi Tubruk", quantity = 1L))
+            )
+        }
+        val multiSummary = StockMutationPdfHelper.summarizeStockMutations(manyTxs, products, "HARIAN", "ALL", now)
+        val multiBitmaps = StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
+        assertEquals(2, multiBitmaps.size)
     }
 }

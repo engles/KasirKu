@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
@@ -63,6 +64,7 @@ fun ReportsScreen(
 ) {
     val context = LocalContext.current
     val storeState by viewModel.storeProfileState.collectAsStateWithLifecycle()
+    val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val prodTxState by viewModel.productTransactionsState.collectAsStateWithLifecycle()
     val finTxState by viewModel.financialTransactionsState.collectAsStateWithLifecycle()
     val cashboxesState by viewModel.cashboxesState.collectAsStateWithLifecycle()
@@ -70,6 +72,7 @@ fun ReportsScreen(
     val debtsState by viewModel.debtsState.collectAsStateWithLifecycle()
 
     val store = (storeState as? UiState.Success)?.data ?: StoreProfile()
+    val products = (productsState as? UiState.Success)?.data.orEmpty()
     val prodTxs = (prodTxState as? UiState.Success)?.data.orEmpty()
     val finTxs = (finTxState as? UiState.Success)?.data.orEmpty()
     val cashboxes = (cashboxesState as? UiState.Success)?.data.orEmpty()
@@ -82,8 +85,12 @@ fun ReportsScreen(
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var cashFlowPeriod by remember { mutableStateOf("BULANAN") }
     var selectedCashboxId by remember { mutableStateOf("ALL") }
+    var stockMutationPeriod by remember { mutableStateOf("BULANAN") }
+    var selectedStockProductId by remember { mutableStateOf("ALL") }
+    var stockMutationViewMode by remember { mutableStateOf("RIWAYAT") }
     var showA4Preview by remember { mutableStateOf(false) }
     var showCashFlowA4Preview by remember { mutableStateOf(false) }
+    var showStockMutationA4Preview by remember { mutableStateOf(false) }
     var previewTx by remember { mutableStateOf<ProductTransaction?>(null) }
 
     val nowCal = remember { Calendar.getInstance() }
@@ -105,6 +112,14 @@ fun ReportsScreen(
             cashboxes = cashboxes,
             period = cashFlowPeriod,
             cashboxId = selectedCashboxId
+        )
+    }
+    val stockMutationSummary = remember(prodTxs, products, stockMutationPeriod, selectedStockProductId) {
+        StockMutationPdfHelper.summarizeStockMutations(
+            transactions = prodTxs,
+            products = products,
+            period = stockMutationPeriod,
+            productId = selectedStockProductId
         )
     }
 
@@ -177,18 +192,36 @@ fun ReportsScreen(
         )
     }
 
+    if (showStockMutationA4Preview) {
+        StockMutationA4PreviewDialog(
+            summary = stockMutationSummary,
+            store = store,
+            onDismiss = { showStockMutationA4Preview = false },
+            onPrintA4 = {
+                StockMutationPdfHelper.printStockMutationA4Pdf(context, stockMutationSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+            },
+            onSharePdfA4 = {
+                StockMutationPdfHelper.shareStockMutationA4Pdf(context, stockMutationSummary, store)
+                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+            }
+        )
+    }
+
     Scaffold(
         topBar = {
             KasirTopBar(
                 title = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
                     "ARUS_KAS" -> "Laporan Arus Kas"
+                    "MUTASI_STOK" -> "Laporan Mutasi Stok"
                     "PRODUK_TERLARIS" -> "Produk Terlaris"
                     else -> "Laporan Umum"
                 },
                 subtitle = when (activeTab) {
                     "PENJUALAN_HARIAN" -> "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
                     "ARUS_KAS" -> "${cashFlowSummary.periodLabel} • Debet, Kredit & Saldo"
+                    "MUTASI_STOK" -> "${stockMutationSummary.periodLabel} • Masuk, Keluar & Saldo"
                     "PRODUK_TERLARIS" -> "Peringkat item berdasarkan jumlah & frekuensi terjual"
                     else -> "Penjualan, Harian, Bulanan, Tahunan & Saldo"
                 },
@@ -208,11 +241,19 @@ fun ReportsScreen(
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = "Preview PDF Arus Kas A4")
                         }
+                    } else if (activeTab == "MUTASI_STOK") {
+                        IconButton(
+                            onClick = { showStockMutationA4Preview = true },
+                            modifier = Modifier.testTag("top_bar_stock_mutation_preview_a4")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Preview PDF Mutasi Stok A4")
+                        }
                     }
                     IconButton(
                         onClick = {
                             val csv = when (activeTab) {
                                 "ARUS_KAS" -> CashFlowPdfHelper.buildCashFlowCsv(cashFlowSummary, store)
+                                "MUTASI_STOK" -> StockMutationPdfHelper.buildStockMutationCsv(stockMutationSummary, store)
                                 "PENJUALAN_HARIAN" -> buildString {
                                     appendLine("LAPORAN PENJUALAN HARIAN - ${store.storeName}")
                                     appendLine("Tanggal,${formatDateOnly(selectedDateMillis)}")
@@ -293,6 +334,7 @@ fun ReportsScreen(
             ) {
                 listOf(
                     "ARUS_KAS" to "Arus Kas",
+                    "MUTASI_STOK" to "Mutasi Stok",
                     "PENJUALAN_HARIAN" to "Penjualan Harian",
                     "PRODUK_TERLARIS" to "Produk Terlaris",
                     "HARIAN" to "Laporan Harian",
@@ -995,6 +1037,293 @@ fun ReportsScreen(
                         }
                     }
                 }
+            } else if (activeTab == "MUTASI_STOK") {
+                // Period filter chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "HARIAN" to "Hari Ini",
+                        "BULANAN" to "Bulan Ini",
+                        "TAHUNAN" to "Tahun Ini",
+                        "SEMUA" to "Semua"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = stockMutationPeriod == key,
+                            onClick = { stockMutationPeriod = key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("stock_mutation_period_${key.lowercase()}")
+                        )
+                    }
+                }
+
+                // Product filter chips
+                if (products.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedStockProductId == "ALL",
+                            onClick = { selectedStockProductId = "ALL" },
+                            label = { Text("Semua Produk") },
+                            modifier = Modifier.testTag("stock_mutation_product_all")
+                        )
+                        products.forEach { prod ->
+                            FilterChip(
+                                selected = selectedStockProductId == prod.id,
+                                onClick = { selectedStockProductId = prod.id },
+                                label = { Text(prod.name) },
+                                modifier = Modifier.testTag("stock_mutation_product_${prod.id}")
+                            )
+                        }
+                    }
+                }
+
+                // Preview A4 & Print A4 buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showStockMutationA4Preview = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("stock_mutation_preview_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview A4")
+                    }
+                    Button(
+                        onClick = {
+                            StockMutationPdfHelper.printStockMutationA4Pdf(context, stockMutationSummary, store)
+                                .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("stock_mutation_print_a4_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Print PDF A4")
+                    }
+                }
+
+                // Summary cards
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Stok Masuk (+)",
+                        value = "+${stockMutationSummary.totalIn} unit",
+                        accentColor = ProfitGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Stok Keluar (-)",
+                        value = "-${stockMutationSummary.totalOut} unit",
+                        accentColor = LossRed,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryMetricCard(
+                        label = "Stok Awal Periode",
+                        value = "${stockMutationSummary.openingStock} unit",
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricCard(
+                        label = "Stok Saat Ini",
+                        value = "${stockMutationSummary.totalCurrentStock} unit",
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // View mode chips: Riwayat Mutasi vs Rekap Per Produk
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "RIWAYAT" to "Riwayat Mutasi (${stockMutationSummary.rows.size})",
+                        "REKAP_PRODUK" to "Rekap Per Produk (${stockMutationSummary.productSummaries.size})"
+                    ).forEach { (modeKey, modeLabel) ->
+                        FilterChip(
+                            selected = stockMutationViewMode == modeKey,
+                            onClick = { stockMutationViewMode = modeKey },
+                            label = { Text(modeLabel) },
+                            modifier = Modifier.testTag("stock_mutation_mode_${modeKey.lowercase()}")
+                        )
+                    }
+                }
+
+                if (stockMutationViewMode == "REKAP_PRODUK") {
+                    if (stockMutationSummary.productSummaries.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Inventory,
+                            title = "Belum Ada Data Produk",
+                            description = "Tambahkan produk atau catat transaksi untuk melihat rekap mutasi stok."
+                        )
+                    } else {
+                        stockMutationSummary.productSummaries.forEachIndexed { idx, ps ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("stock_mutation_product_summary_${idx + 1}")
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ps.productName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "${ps.movementCount} mutasi • Satuan: ${ps.unit}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Akhir: ${ps.currentStock} ${ps.unit}",
+                                                style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Awal: ${ps.openingStock}",
+                                            style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Masuk: +${ps.totalIn}",
+                                            style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                            color = ProfitGreen,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Keluar: -${ps.totalOut}",
+                                            style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                            color = LossRed,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (stockMutationSummary.rows.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Inventory,
+                        title = "Belum Ada Mutasi Stok",
+                        description = "Belum ada transaksi penjualan, pembelian, atau retur pada periode ${stockMutationSummary.periodLabel}."
+                    )
+                } else {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Tanggal", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                Text("Produk & Nota", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
+                                Text("Masuk", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
+                                Text("Keluar", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
+                                Text("Saldo", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(78.dp))
+                            }
+
+                            stockMutationSummary.rows.forEachIndexed { idx, row ->
+                                val bgColor = if (idx % 2 == 1) {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .background(bgColor)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.width(86.dp)) {
+                                        Text(formatDateOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall)
+                                        Text(formatTimeOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Column(modifier = Modifier.width(185.dp).padding(end = 8.dp)) {
+                                        Text(row.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${row.typeLabel} • ${row.invoiceNumber}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        text = if (row.qtyIn > 0L) "+${row.qtyIn}" else "-",
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        color = if (row.qtyIn > 0L) ProfitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(72.dp)
+                                    )
+                                    Text(
+                                        text = if (row.qtyOut > 0L) "-${row.qtyOut}" else "-",
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        color = if (row.qtyOut > 0L) LossRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(72.dp)
+                                    )
+                                    Text(
+                                        text = "${row.runningStock}",
+                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(78.dp)
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("TOTAL", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                Text("Mutasi & Stok Saat Ini", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
+                                Text("+${stockMutationSummary.totalIn}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = ProfitGreen, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
+                                Text("-${stockMutationSummary.totalOut}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = LossRed, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
+                                Text("${stockMutationSummary.totalCurrentStock}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(78.dp))
+                            }
+                        }
+                    }
+                }
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMetricCard(
@@ -1178,6 +1507,38 @@ fun ReportsScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Ekspor Arus Kas (CSV)")
                 }
+            } else if (activeTab == "MUTASI_STOK") {
+                OutlinedButton(
+                    onClick = {
+                        StockMutationPdfHelper.shareStockMutationA4Pdf(context, stockMutationSummary, store)
+                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("stock_mutation_share_a4_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bagikan File PDF A4")
+                }
+                Button(
+                    onClick = {
+                        val csv = StockMutationPdfHelper.buildStockMutationCsv(stockMutationSummary, store)
+                        ReceiptSharePrinterHelper.shareCacheFile(
+                            context = context,
+                            subFolder = "reports",
+                            fileName = "laporan_mutasi_stok_${stockMutationPeriod.lowercase()}.csv",
+                            mimeType = "text/csv",
+                            content = csv,
+                            chooserTitle = "Ekspor Laporan Mutasi Stok (CSV)"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("stock_mutation_export_csv_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ekspor Mutasi Stok (CSV)")
+                }
             } else {
                 Button(
                     onClick = {
@@ -1256,6 +1617,28 @@ private fun CashFlowA4PreviewDialog(
         pageBitmaps = pageBitmaps,
         shareTestTag = "cashflow_a4_preview_share_button",
         printTestTag = "cashflow_a4_preview_print_button",
+        onDismiss = onDismiss,
+        onPrintA4 = onPrintA4,
+        onSharePdfA4 = onSharePdfA4
+    )
+}
+
+@Composable
+private fun StockMutationA4PreviewDialog(
+    summary: StockMutationReportSummary,
+    store: StoreProfile,
+    onDismiss: () -> Unit,
+    onPrintA4: () -> Unit,
+    onSharePdfA4: () -> Unit
+) {
+    val pageBitmaps = remember(summary, store) {
+        StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(summary, store, scale = 1.5f)
+    }
+    A4PdfPreviewDialog(
+        title = "Preview Mutasi Stok A4",
+        pageBitmaps = pageBitmaps,
+        shareTestTag = "stock_mutation_a4_preview_share_button",
+        printTestTag = "stock_mutation_a4_preview_print_button",
         onDismiss = onDismiss,
         onPrintA4 = onPrintA4,
         onSharePdfA4 = onSharePdfA4

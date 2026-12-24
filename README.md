@@ -87,7 +87,8 @@ Navigasi utama aplikasi terbagi ke dalam 4 tab utama (**Kasir**, **Transaksi**, 
 4. **Laporan Bulanan:** Rekapitulasi performa penjualan, pembelian, laba, dan biaya bulan berjalan.
 5. **Laporan Tahunan:** Ringkasan kinerja toko sepanjang tahun berjalan.
 6. **Laporan Saldo:** Posisi total saldo seluruh *Cashbox*, total piutang pelanggan, dan total hutang ke supplier.
-7. **Laporan Arus Kas:**
+7. **Laporan Mutasi Stok:** Riwayat lengkap stok masuk, stok keluar, dan retur per transaksi beserta rekap stok awal/akhir per produk, filter periode & produk, **Preview & Print PDF A4**, serta ekspor **CSV**.
+8. **Laporan Arus Kas:**
    - Tabel mutasi keuangan lengkap dengan kolom **Tanggal**, **Keterangan**, **Debet**, **Kredit**, dan **Saldo Berjalan** (*running balance*) serta filter periode & *Cashbox*.
    - Mendukung **Preview PDF A4**, cetak/bagikan **PDF A4**, dan ekspor **CSV**.
 

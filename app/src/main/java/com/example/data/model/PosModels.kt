@@ -140,6 +140,7 @@ object AppMenuCatalog {
         "LAPORAN_BULANAN" to "Laporan Bulanan",
         "LAPORAN_TAHUNAN" to "Laporan Tahunan",
         "LAPORAN_SALDO" to "Laporan Saldo",
+        "LAPORAN_MUTASI_STOK" to "Laporan Mutasi Stok",
         KEY_PENGATURAN to "Pengaturan Toko"
     )
 }
