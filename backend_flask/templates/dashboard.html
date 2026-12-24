@@ -1,0 +1,1093 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Laporan - {{ store_profile.get("storeName", "KasirKu") }}{% endblock %}
+
+{% block extra_head %}
+<style>
+  .app-shell {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    min-height: 100vh;
+  }
+  .sidebar {
+    background: var(--primary);
+    color: #fff;
+    padding: 22px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 8px;
+  }
+  .sidebar-logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.16);
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+  .sidebar-title { font-size: 16px; font-weight: 700; margin: 0; }
+  .sidebar-sub { font-size: 12px; opacity: 0.78; margin: 2px 0 0; word-break: break-word; }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .nav-item {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    padding: 11px 14px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .nav-item:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  .nav-item.active { background: #fff; color: var(--primary); }
+
+  .sidebar-footer {
+    margin-top: auto;
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    padding-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .user-pill {
+    font-size: 12px;
+    opacity: 0.85;
+    padding: 0 4px;
+    word-break: break-word;
+  }
+
+  .main-content {
+    padding: 24px 28px 40px;
+    max-width: 1320px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .topbar h2 { margin: 0; font-size: 22px; color: var(--primary); }
+  .topbar p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .filters-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 18px;
+    padding: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .filter-group { min-width: 170px; flex: 1 1 180px; max-width: 280px; }
+  .filter-group label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    box-shadow: var(--shadow);
+  }
+  .kpi-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .kpi-val { font-size: 21px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+  .kpi-val.in { color: var(--success); }
+  .kpi-val.out { color: var(--danger); }
+  .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  .section-card { margin-bottom: 20px; }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .section-head h3 { margin: 0; font-size: 16px; color: var(--primary); }
+
+  .table-wrap { overflow-x: auto; }
+  .empty-state {
+    text-align: center;
+    padding: 36px 16px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .sub-tabs {
+    display: inline-flex;
+    background: var(--surface-alt);
+    padding: 4px;
+    border-radius: 10px;
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+  .sub-tab-btn {
+    border: none;
+    background: transparent;
+    padding: 7px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .sub-tab-btn.active { background: #fff; color: var(--primary); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+
+  .nota-item-list {
+    margin: 6px 0 0;
+    padding-left: 16px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 160px 1fr 140px;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    font-size: 13px;
+  }
+  .bar-track {
+    height: 12px;
+    background: var(--surface-alt);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--primary);
+  }
+  .bar-fill.out { background: var(--danger); }
+  .bar-fill.in { background: var(--success); }
+
+  .print-header {
+    border-bottom: 2px solid #000;
+    padding-bottom: 10px;
+    margin-bottom: 16px;
+  }
+  .print-header h1 { margin: 0; font-size: 18px; }
+  .print-header p { margin: 3px 0 0; font-size: 12px; color: #333; }
+
+  @media (max-width: 920px) {
+    .app-shell { grid-template-columns: 1fr; }
+    .sidebar { padding: 14px; gap: 12px; }
+    .nav-list { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+    .nav-item { width: auto; white-space: nowrap; padding: 8px 12px; }
+    .sidebar-footer { flex-direction: row; align-items: center; justify-content: space-between; margin-top: 0; padding-top: 10px; }
+    .main-content { padding: 16px; }
+    .bar-row { grid-template-columns: 120px 1fr 110px; }
+  }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="app-shell">
+  <aside class="sidebar no-print">
+    <div class="sidebar-brand">
+      <div class="sidebar-logo">K</div>
+      <div>
+        <p class="sidebar-title" id="sidebarStoreName">{{ store_profile.get("storeName", "Toko KasirKu") }}</p>
+        <p class="sidebar-sub">KasirKu Web Reports</p>
+      </div>
+    </div>
+
+    <nav class="nav-list" aria-label="Menu Laporan">
+      <button type="button" class="nav-item active" data-report="cash-flow">Laporan Arus Kas</button>
+      <button type="button" class="nav-item" data-report="stock-mutation">Laporan Mutasi Stok</button>
+      <button type="button" class="nav-item" data-report="daily-sales">Penjualan Harian</button>
+      <button type="button" class="nav-item" data-report="best-sellers">Produk Terlaris</button>
+      <button type="button" class="nav-item" data-report="general">Laporan Umum</button>
+      <button type="button" class="nav-item" data-report="balance">Laporan Saldo</button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="user-pill">
+        <strong id="sidebarUserName">{{ user.get("displayName", "Pengguna") }}</strong><br>
+        <span>{{ user.get("email", "") }}</span>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-danger-outline" style="width: 100%;">Keluar</button>
+    </div>
+  </aside>
+
+  <main class="main-content">
+    <div class="print-only print-header">
+      <h1 id="printStoreTitle">{{ store_profile.get("storeName", "Toko KasirKu") }}</h1>
+      <p id="printReportMeta">Laporan KasirKu</p>
+    </div>
+
+    <header class="topbar no-print">
+      <div>
+        <h2 id="pageTitle">Laporan Arus Kas</h2>
+        <p id="pageSubtitle">Mutasi pemasukan (Debet), pengeluaran (Kredit), dan saldo berjalan</p>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="refreshBtn" class="btn btn-outline">Muat Ulang Data</button>
+        <a id="downloadCsvBtn" class="btn btn-outline" href="/api/reports/cash-flow.csv">Unduh CSV</a>
+        <button type="button" id="printBtn" class="btn btn-primary">Cetak / PDF A4</button>
+      </div>
+    </header>
+
+    <div id="dashAlert" class="alert alert-error no-print" role="alert"></div>
+
+    <section id="filtersBar" class="filters-bar no-print"></section>
+
+    <section id="kpiGrid" class="kpi-grid"></section>
+
+    <section id="reportBody"></section>
+  </main>
+</div>
+
+<script>
+  (function () {
+    const REPORT_META = {
+      "cash-flow": {
+        title: "Laporan Arus Kas",
+        subtitle: "Mutasi pemasukan (Debet), pengeluaran (Kredit), dan saldo berjalan",
+      },
+      "stock-mutation": {
+        title: "Laporan Mutasi Stok",
+        subtitle: "Pergerakan stok masuk dan keluar termasuk penjualan, pembelian, dan retur",
+      },
+      "daily-sales": {
+        title: "Laporan Penjualan Harian",
+        subtitle: "Ringkasan omzet harian, rincian per nota, detail item, dan per produk",
+      },
+      "best-sellers": {
+        title: "Produk Terlaris",
+        subtitle: "Peringkat produk berdasarkan total unit terjual, frekuensi, dan omzet",
+      },
+      "general": {
+        title: "Laporan Umum",
+        subtitle: "Rekap penjualan, retur, pembelian, pemasukan lain, pengeluaran, dan arus bersih",
+      },
+      "balance": {
+        title: "Laporan Saldo",
+        subtitle: "Posisi saldo kas/bank/e-wallet serta daftar piutang dan hutang aktif",
+      },
+    };
+
+    const state = {
+      activeReport: "cash-flow",
+      period: "BULANAN",
+      bestPeriod: "SEMUA",
+      generalPeriod: "HARIAN",
+      cashboxId: "ALL",
+      productId: "ALL",
+      dateIso: new Date().toISOString().slice(0, 10),
+      dailySubTab: "nota",
+      stockSubTab: "rows",
+      overview: { products: [], cashboxes: [], storeProfile: {} },
+    };
+
+    const alertEl = document.getElementById("dashAlert");
+    const filtersBar = document.getElementById("filtersBar");
+    const kpiGrid = document.getElementById("kpiGrid");
+    const reportBody = document.getElementById("reportBody");
+    const pageTitle = document.getElementById("pageTitle");
+    const pageSubtitle = document.getElementById("pageSubtitle");
+    const downloadCsvBtn = document.getElementById("downloadCsvBtn");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const printBtn = document.getElementById("printBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    function showError(msg) {
+      alertEl.textContent = msg;
+      alertEl.classList.add("show");
+    }
+    function hideError() {
+      alertEl.classList.remove("show");
+      alertEl.textContent = "";
+    }
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function formatIdr(val) {
+      const num = Math.round(Number(val) || 0);
+      const sign = num < 0 ? "-" : "";
+      return sign + "Rp " + Math.abs(num).toLocaleString("id-ID");
+    }
+
+    function formatInt(val) {
+      return (Number(val) || 0).toLocaleString("id-ID");
+    }
+
+    function formatPrintStamp() {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    async function fetchJson(url) {
+      const resp = await fetch(url);
+      if (resp.status === 401) {
+        window.location.href = "/login";
+        throw new Error("Sesi berakhir.");
+      }
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Gagal memuat data.");
+      return data;
+    }
+
+    function makeKpi(label, valueText, toneClass, subText) {
+      const card = el("div", "kpi-card");
+      card.appendChild(el("div", "kpi-label", label));
+      card.appendChild(el("div", `kpi-val ${toneClass || ""}`.trim(), valueText));
+      if (subText) card.appendChild(el("div", "kpi-sub", subText));
+      return card;
+    }
+
+    function makePeriodSelect(currentVal, onChange) {
+      const grp = el("div", "filter-group");
+      grp.appendChild(el("label", null, "Periode"));
+      const sel = el("select");
+      [
+        ["HARIAN", "Harian (Hari Ini)"],
+        ["BULANAN", "Bulanan (Bulan Ini)"],
+        ["TAHUNAN", "Tahunan (Tahun Ini)"],
+        ["SEMUA", "Semua Periode"],
+      ].forEach(([val, lbl]) => {
+        const opt = el("option", null, lbl);
+        opt.value = val;
+        if (val === currentVal) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", () => onChange(sel.value));
+      grp.appendChild(sel);
+      return grp;
+    }
+
+    function buildTable(headers, rowsBuilder) {
+      const wrap = el("div", "table-wrap");
+      const table = el("table");
+      const thead = el("thead");
+      const trHead = el("tr");
+      headers.forEach((h) => {
+        const th = el("th", h.num ? "num" : null, h.label);
+        trHead.appendChild(th);
+      });
+      thead.appendChild(trHead);
+      table.appendChild(thead);
+
+      const tbody = el("tbody");
+      rowsBuilder(tbody);
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    function td(text, className) {
+      return el("td", className, text);
+    }
+
+    function updateCsvLink() {
+      const r = state.activeReport;
+      if (r === "cash-flow") {
+        downloadCsvBtn.href = `/api/reports/cash-flow.csv?period=${encodeURIComponent(state.period)}&cashboxId=${encodeURIComponent(state.cashboxId)}`;
+      } else if (r === "stock-mutation") {
+        downloadCsvBtn.href = `/api/reports/stock-mutation.csv?period=${encodeURIComponent(state.period)}&productId=${encodeURIComponent(state.productId)}`;
+      } else if (r === "daily-sales") {
+        downloadCsvBtn.href = `/api/reports/daily-sales.csv?date=${encodeURIComponent(state.dateIso)}`;
+      } else if (r === "best-sellers") {
+        downloadCsvBtn.href = `/api/reports/best-sellers.csv?period=${encodeURIComponent(state.bestPeriod)}`;
+      } else if (r === "general") {
+        downloadCsvBtn.href = `/api/reports/general.csv?period=${encodeURIComponent(state.generalPeriod)}`;
+      } else {
+        downloadCsvBtn.href = "/api/reports/balance.csv";
+      }
+    }
+
+    function renderFilters() {
+      filtersBar.replaceChildren();
+      const r = state.activeReport;
+
+      if (r === "cash-flow") {
+        filtersBar.classList.remove("hidden");
+        filtersBar.style.display = "flex";
+        filtersBar.appendChild(makePeriodSelect(state.period, (v) => { state.period = v; loadActiveReport(false); }));
+
+        const boxGrp = el("div", "filter-group");
+        boxGrp.appendChild(el("label", null, "Akun / Cashbox"));
+        const sel = el("select");
+        const allOpt = el("option", null, "Semua Cashbox");
+        allOpt.value = "ALL";
+        sel.appendChild(allOpt);
+        (state.overview.cashboxes || []).forEach((b) => {
+          const opt = el("option", null, `${b.name} (${b.boxType})`);
+          opt.value = b.id;
+          if (b.id === state.cashboxId) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener("change", () => { state.cashboxId = sel.value; loadActiveReport(false); });
+        boxGrp.appendChild(sel);
+        filtersBar.appendChild(boxGrp);
+      } else if (r === "stock-mutation") {
+        filtersBar.style.display = "flex";
+        filtersBar.appendChild(makePeriodSelect(state.period, (v) => { state.period = v; loadActiveReport(false); }));
+
+        const prodGrp = el("div", "filter-group");
+        prodGrp.appendChild(el("label", null, "Filter Produk"));
+        const sel = el("select");
+        const allOpt = el("option", null, "Semua Produk");
+        allOpt.value = "ALL";
+        sel.appendChild(allOpt);
+        (state.overview.products || []).forEach((p) => {
+          const opt = el("option", null, `${p.name} (Stok: ${p.stock} ${p.unit})`);
+          opt.value = p.id;
+          if (p.id === state.productId) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener("change", () => { state.productId = sel.value; loadActiveReport(false); });
+        prodGrp.appendChild(sel);
+        filtersBar.appendChild(prodGrp);
+      } else if (r === "daily-sales") {
+        filtersBar.style.display = "flex";
+        const dateGrp = el("div", "filter-group");
+        dateGrp.appendChild(el("label", null, "Pilih Tanggal"));
+        const inp = el("input");
+        inp.type = "date";
+        inp.value = state.dateIso;
+        inp.addEventListener("change", () => {
+          if (inp.value) {
+            state.dateIso = inp.value;
+            loadActiveReport(false);
+          }
+        });
+        dateGrp.appendChild(inp);
+        filtersBar.appendChild(dateGrp);
+      } else if (r === "best-sellers") {
+        filtersBar.style.display = "flex";
+        filtersBar.appendChild(makePeriodSelect(state.bestPeriod, (v) => { state.bestPeriod = v; loadActiveReport(false); }));
+      } else if (r === "general") {
+        filtersBar.style.display = "flex";
+        filtersBar.appendChild(makePeriodSelect(state.generalPeriod, (v) => { state.generalPeriod = v; loadActiveReport(false); }));
+      } else {
+        filtersBar.style.display = "none";
+      }
+      updateCsvLink();
+    }
+
+    function renderCashFlow(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Arus Kas • ${data.periodLabel} • ${data.cashboxFilterName} • Dicetak : ${formatPrintStamp()}`;
+
+      kpiGrid.replaceChildren(
+        makeKpi("Saldo Awal", formatIdr(data.openingBalance)),
+        makeKpi("Total Debet (Masuk)", formatIdr(data.totalDebit), "in"),
+        makeKpi("Total Kredit (Keluar)", formatIdr(data.totalCredit), "out"),
+        makeKpi("Saldo Akhir", formatIdr(data.closingBalance), data.netChange >= 0 ? "in" : "out", `Selisih bersih: ${formatIdr(data.netChange)}`)
+      );
+
+      const card = el("div", "card section-card");
+      const head = el("div", "section-head");
+      head.appendChild(el("h3", null, `Buku Besar Arus Kas (${data.periodLabel})`));
+      head.appendChild(el("span", "badge", `${data.rows.length} mutasi`));
+      card.appendChild(head);
+
+      if (!data.rows.length) {
+        card.appendChild(el("div", "empty-state", "Belum ada mutasi arus kas pada periode dan cashbox ini."));
+      } else {
+        card.appendChild(
+          buildTable(
+            [
+              { label: "No" },
+              { label: "Tanggal" },
+              { label: "Cashbox" },
+              { label: "Referensi" },
+              { label: "Keterangan" },
+              { label: "Debet", num: true },
+              { label: "Kredit", num: true },
+              { label: "Saldo", num: true },
+            ],
+            (tbody) => {
+              data.rows.forEach((r) => {
+                const tr = el("tr");
+                tr.appendChild(td(r.index));
+                tr.appendChild(td(r.dateTimeText));
+                tr.appendChild(td(r.cashboxName));
+                tr.appendChild(td(r.reference));
+                tr.appendChild(td(r.description));
+                tr.appendChild(td(r.debit > 0 ? formatIdr(r.debit) : "-", r.debit > 0 ? "num text-in" : "num text-muted"));
+                tr.appendChild(td(r.credit > 0 ? formatIdr(r.credit) : "-", r.credit > 0 ? "num text-out" : "num text-muted"));
+                tr.appendChild(td(formatIdr(r.runningBalance), "num"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+      }
+      reportBody.replaceChildren(card);
+    }
+
+    function renderStockMutation(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Mutasi Stok • ${data.periodLabel} • ${data.productFilterName} • Dicetak : ${formatPrintStamp()}`;
+
+      kpiGrid.replaceChildren(
+        makeKpi("Stok Awal", formatInt(data.openingStock)),
+        makeKpi("Stok Masuk", `+${formatInt(data.totalIn)}`, "in"),
+        makeKpi("Stok Keluar", `-${formatInt(data.totalOut)}`, "out"),
+        makeKpi("Stok Akhir", formatInt(data.totalCurrentStock), "", `Netto: ${data.netChange >= 0 ? "+" : ""}${formatInt(data.netChange)}`)
+      );
+
+      const container = el("div");
+      const subTabs = el("div", "sub-tabs no-print");
+      const btnRows = el("button", `sub-tab-btn ${state.stockSubTab === "rows" ? "active" : ""}`, `Rincian Mutasi (${data.rows.length})`);
+      const btnSum = el("button", `sub-tab-btn ${state.stockSubTab === "summary" ? "active" : ""}`, `Rekap Per Produk (${data.productSummaries.length})`);
+      btnRows.type = "button";
+      btnSum.type = "button";
+      btnRows.addEventListener("click", () => { state.stockSubTab = "rows"; renderStockMutation(data); });
+      btnSum.addEventListener("click", () => { state.stockSubTab = "summary"; renderStockMutation(data); });
+      subTabs.append(btnRows, btnSum);
+      container.appendChild(subTabs);
+
+      if (state.stockSubTab === "rows") {
+        const card = el("div", "card section-card");
+        const head = el("div", "section-head");
+        head.appendChild(el("h3", null, `Rincian Mutasi Stok (${data.periodLabel})`));
+        head.appendChild(el("span", "badge", data.productFilterName));
+        card.appendChild(head);
+
+        if (!data.rows.length) {
+          card.appendChild(el("div", "empty-state", "Belum ada pergerakan stok pada periode ini."));
+        } else {
+          card.appendChild(
+            buildTable(
+              [
+                { label: "No" },
+                { label: "Tanggal" },
+                { label: "No Nota" },
+                { label: "Jenis" },
+                { label: "Produk" },
+                { label: "Masuk", num: true },
+                { label: "Keluar", num: true },
+                { label: "Saldo Stok", num: true },
+                { label: "Kontak" },
+              ],
+              (tbody) => {
+                data.rows.forEach((r) => {
+                  const tr = el("tr");
+                  tr.appendChild(td(r.index));
+                  tr.appendChild(td(r.dateTimeText));
+                  tr.appendChild(td(r.invoiceNumber));
+                  tr.appendChild(td(r.typeLabel));
+                  tr.appendChild(td(`${r.productName} (${r.unit})`));
+                  tr.appendChild(td(r.qtyIn > 0 ? `+${formatInt(r.qtyIn)}` : "-", r.qtyIn > 0 ? "num text-in" : "num text-muted"));
+                  tr.appendChild(td(r.qtyOut > 0 ? `-${formatInt(r.qtyOut)}` : "-", r.qtyOut > 0 ? "num text-out" : "num text-muted"));
+                  tr.appendChild(td(formatInt(r.runningStock), "num"));
+                  tr.appendChild(td(r.contactName));
+                  tbody.appendChild(tr);
+                });
+              }
+            )
+          );
+        }
+        container.appendChild(card);
+      } else {
+        const card = el("div", "card section-card");
+        const head = el("div", "section-head");
+        head.appendChild(el("h3", null, `Rekap Mutasi Per Produk (${data.periodLabel})`));
+        head.appendChild(el("span", "badge", `${data.productSummaries.length} produk`));
+        card.appendChild(head);
+
+        if (!data.productSummaries.length) {
+          card.appendChild(el("div", "empty-state", "Tidak ada data produk untuk ditampilkan."));
+        } else {
+          card.appendChild(
+            buildTable(
+              [
+                { label: "Nama Produk" },
+                { label: "Satuan" },
+                { label: "Stok Awal", num: true },
+                { label: "Masuk", num: true },
+                { label: "Keluar", num: true },
+                { label: "Stok Akhir", num: true },
+                { label: "Frekuensi", num: true },
+              ],
+              (tbody) => {
+                data.productSummaries.forEach((ps) => {
+                  const tr = el("tr");
+                  tr.appendChild(td(ps.productName));
+                  tr.appendChild(td(ps.unit));
+                  tr.appendChild(td(formatInt(ps.openingStock), "num"));
+                  tr.appendChild(td(`+${formatInt(ps.totalIn)}`, ps.totalIn > 0 ? "num text-in" : "num text-muted"));
+                  tr.appendChild(td(`-${formatInt(ps.totalOut)}`, ps.totalOut > 0 ? "num text-out" : "num text-muted"));
+                  tr.appendChild(td(formatInt(ps.currentStock), "num"));
+                  tr.appendChild(td(formatInt(ps.movementCount), "num"));
+                  tbody.appendChild(tr);
+                });
+              }
+            )
+          );
+        }
+        container.appendChild(card);
+      }
+      reportBody.replaceChildren(container);
+    }
+
+    function renderDailySales(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Penjualan Harian • Tanggal ${data.dateLabel} • Dicetak : ${formatPrintStamp()}`;
+
+      kpiGrid.replaceChildren(
+        makeKpi("Omzet Penjualan", formatIdr(data.totalSales), "in", `${data.totalTransactions} transaksi`),
+        makeKpi("Estimasi Laba Kotor", formatIdr(data.estimatedGrossProfit), data.estimatedGrossProfit >= 0 ? "in" : "out"),
+        makeKpi("Total Item Terjual", formatInt(data.totalItems), "", "Total unit keluar"),
+        makeKpi("Diskon & Pajak", formatIdr(data.totalDiscount), "", `Pajak: ${formatIdr(data.totalTax)}`)
+      );
+
+      const container = el("div");
+
+      // Payment breakdown card
+      if (data.paymentBreakdown && data.paymentBreakdown.length) {
+        const payCard = el("div", "card section-card");
+        const head = el("div", "section-head");
+        head.appendChild(el("h3", null, "Ringkasan Metode Pembayaran"));
+        payCard.appendChild(head);
+        payCard.appendChild(
+          buildTable(
+            [
+              { label: "Metode Pembayaran" },
+              { label: "Jumlah Transaksi", num: true },
+              { label: "Total Nominal", num: true },
+            ],
+            (tbody) => {
+              data.paymentBreakdown.forEach((p) => {
+                const tr = el("tr");
+                tr.appendChild(td(p.method));
+                tr.appendChild(td(formatInt(p.count), "num"));
+                tr.appendChild(td(formatIdr(p.amount), "num text-in"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+        container.appendChild(payCard);
+      }
+
+      const subTabs = el("div", "sub-tabs no-print");
+      const btnNota = el("button", `sub-tab-btn ${state.dailySubTab === "nota" ? "active" : ""}`, `Per Nota (${data.notas.length})`);
+      const btnItem = el("button", `sub-tab-btn ${state.dailySubTab === "item" ? "active" : ""}`, `Per Item (${data.itemSales.length})`);
+      btnNota.type = "button";
+      btnItem.type = "button";
+      btnNota.addEventListener("click", () => { state.dailySubTab = "nota"; renderDailySales(data); });
+      btnItem.addEventListener("click", () => { state.dailySubTab = "item"; renderDailySales(data); });
+      subTabs.append(btnNota, btnItem);
+      container.appendChild(subTabs);
+
+      if (state.dailySubTab === "nota") {
+        const card = el("div", "card section-card");
+        const head = el("div", "section-head");
+        head.appendChild(el("h3", null, `Daftar Penjualan Per Nota (${data.dateLabel})`));
+        card.appendChild(head);
+
+        if (!data.notas.length) {
+          card.appendChild(el("div", "empty-state", "Belum ada transaksi penjualan pada tanggal ini."));
+        } else {
+          card.appendChild(
+            buildTable(
+              [
+                { label: "No Nota" },
+                { label: "Waktu" },
+                { label: "Pelanggan & Detail Item" },
+                { label: "Kasir" },
+                { label: "Metode" },
+                { label: "Item", num: true },
+                { label: "Total", num: true },
+              ],
+              (tbody) => {
+                data.notas.forEach((n) => {
+                  const tr = el("tr");
+                  tr.appendChild(td(n.invoiceNumber));
+                  tr.appendChild(td(n.timeText));
+
+                  const detailCell = el("td");
+                  detailCell.appendChild(el("strong", null, n.contactName));
+                  if (n.items && n.items.length) {
+                    const ul = el("ul", "nota-item-list");
+                    n.items.forEach((it) => {
+                      ul.appendChild(el("li", null, `${it.productName} × ${it.quantity} (${formatIdr(it.subtotal)})`));
+                    });
+                    detailCell.appendChild(ul);
+                  }
+                  tr.appendChild(detailCell);
+
+                  tr.appendChild(td(n.operatorName));
+                  tr.appendChild(td(n.paymentMethod));
+                  tr.appendChild(td(formatInt(n.itemCount), "num"));
+                  tr.appendChild(td(formatIdr(n.totalAmount), "num text-in"));
+                  tbody.appendChild(tr);
+                });
+              }
+            )
+          );
+        }
+        container.appendChild(card);
+      } else {
+        const card = el("div", "card section-card");
+        const head = el("div", "section-head");
+        head.appendChild(el("h3", null, `Rekap Penjualan Per Item (${data.dateLabel})`));
+        card.appendChild(head);
+
+        if (!data.itemSales.length) {
+          card.appendChild(el("div", "empty-state", "Belum ada item terjual pada tanggal ini."));
+        } else {
+          card.appendChild(
+            buildTable(
+              [
+                { label: "Nama Produk" },
+                { label: "Frekuensi Nota", num: true },
+                { label: "Qty Terjual", num: true },
+                { label: "Omzet", num: true },
+                { label: "Estimasi Laba", num: true },
+              ],
+              (tbody) => {
+                data.itemSales.forEach((it) => {
+                  const tr = el("tr");
+                  tr.appendChild(td(it.productName));
+                  tr.appendChild(td(formatInt(it.transactionCount), "num"));
+                  tr.appendChild(td(formatInt(it.totalQuantity), "num"));
+                  tr.appendChild(td(formatIdr(it.totalRevenue), "num"));
+                  tr.appendChild(td(formatIdr(it.estimatedProfit), "num text-in"));
+                  tbody.appendChild(tr);
+                });
+              }
+            )
+          );
+        }
+        container.appendChild(card);
+      }
+
+      reportBody.replaceChildren(container);
+    }
+
+    function renderBestSellers(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Produk Terlaris • Periode ${data.period} • Dicetak : ${formatPrintStamp()}`;
+
+      const items = data.items || [];
+      const totalQty = items.reduce((acc, i) => acc + (i.totalQuantity || 0), 0);
+      const totalRev = items.reduce((acc, i) => acc + (i.totalRevenue || 0), 0);
+      const totalProfit = items.reduce((acc, i) => acc + (i.estimatedProfit || 0), 0);
+
+      kpiGrid.replaceChildren(
+        makeKpi("Produk Terjual", formatInt(items.length), "", "Jumlah varian produk"),
+        makeKpi("Total Unit Terjual", formatInt(totalQty)),
+        makeKpi("Total Omzet", formatIdr(totalRev), "in"),
+        makeKpi("Estimasi Laba", formatIdr(totalProfit), "in")
+      );
+
+      const card = el("div", "card section-card");
+      const head = el("div", "section-head");
+      head.appendChild(el("h3", null, `Peringkat Produk Terlaris (${data.period})`));
+      head.appendChild(el("span", "badge", `${items.length} produk`));
+      card.appendChild(head);
+
+      if (!items.length) {
+        card.appendChild(el("div", "empty-state", "Belum ada data penjualan produk pada periode ini."));
+      } else {
+        card.appendChild(
+          buildTable(
+            [
+              { label: "Peringkat" },
+              { label: "Nama Produk" },
+              { label: "Frekuensi Nota", num: true },
+              { label: "Total Terjual", num: true },
+              { label: "Total Omzet", num: true },
+              { label: "Estimasi Laba", num: true },
+            ],
+            (tbody) => {
+              items.forEach((item, idx) => {
+                const tr = el("tr");
+                tr.appendChild(td(`#${idx + 1}`));
+                tr.appendChild(td(item.productName));
+                tr.appendChild(td(formatInt(item.transactionCount), "num"));
+                tr.appendChild(td(formatInt(item.totalQuantity), "num"));
+                tr.appendChild(td(formatIdr(item.totalRevenue), "num"));
+                tr.appendChild(td(formatIdr(item.estimatedProfit), "num text-in"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+      }
+      reportBody.replaceChildren(card);
+    }
+
+    function renderGeneralReport(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Umum • ${data.periodLabel} • Dicetak : ${formatPrintStamp()}`;
+
+      kpiGrid.replaceChildren(
+        makeKpi("Total Penjualan", formatIdr(data.totalSales), "in", `${data.salesCount} transaksi`),
+        makeKpi("Retur Penjualan", formatIdr(data.totalSalesReturn), "out"),
+        makeKpi("Pembelian Stok", formatIdr(data.totalPurchase), "out"),
+        makeKpi("Pemasukan Lain", formatIdr(data.totalOtherIncome), "in"),
+        makeKpi("Pengeluaran", formatIdr(data.totalExpenses), "out"),
+        makeKpi("Arus Bersih", formatIdr(data.netProfitEstimate), data.netProfitEstimate >= 0 ? "in" : "out")
+      );
+
+      const container = el("div");
+
+      // Simple comparison bars
+      const chartCard = el("div", "card section-card");
+      chartCard.appendChild(el("div", "section-head")).appendChild(el("h3", null, `Perbandingan Arus Keuangan (${data.periodLabel})`));
+      const metrics = [
+        { label: "Penjualan", val: data.totalSales, cls: "in" },
+        { label: "Pemasukan Lain", val: data.totalOtherIncome, cls: "in" },
+        { label: "Pembelian Stok", val: data.totalPurchase, cls: "out" },
+        { label: "Retur Penjualan", val: data.totalSalesReturn, cls: "out" },
+        { label: "Pengeluaran", val: data.totalExpenses, cls: "out" },
+      ];
+      const maxVal = Math.max(1, ...metrics.map((m) => m.val || 0));
+      metrics.forEach((m) => {
+        const row = el("div", "bar-row");
+        row.appendChild(el("span", null, m.label));
+        const track = el("div", "bar-track");
+        const fill = el("div", `bar-fill ${m.cls}`);
+        fill.style.width = `${Math.round(((m.val || 0) / maxVal) * 100)}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(el("span", "num", formatIdr(m.val)));
+        chartCard.appendChild(row);
+      });
+      container.appendChild(chartCard);
+
+      const txCard = el("div", "card section-card");
+      const head = el("div", "section-head");
+      head.appendChild(el("h3", null, "Riwayat Transaksi Produk"));
+      head.appendChild(el("span", "badge", `${data.transactions.length} transaksi`));
+      txCard.appendChild(head);
+
+      if (!data.transactions.length) {
+        txCard.appendChild(el("div", "empty-state", "Belum ada transaksi pada periode ini."));
+      } else {
+        txCard.appendChild(
+          buildTable(
+            [
+              { label: "No Nota" },
+              { label: "Waktu" },
+              { label: "Tipe" },
+              { label: "Kontak" },
+              { label: "Metode" },
+              { label: "Total", num: true },
+            ],
+            (tbody) => {
+              data.transactions.forEach((t) => {
+                const tr = el("tr");
+                tr.appendChild(td(t.invoiceNumber));
+                tr.appendChild(td(t.dateTimeText));
+                tr.appendChild(td(t.txType));
+                tr.appendChild(td(t.contactName));
+                tr.appendChild(td(t.paymentMethod));
+                tr.appendChild(td(formatIdr(t.totalAmount), "num"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+      }
+      container.appendChild(txCard);
+      reportBody.replaceChildren(container);
+    }
+
+    function renderBalanceReport(data) {
+      document.getElementById("printReportMeta").textContent =
+        `Laporan Saldo • Dicetak : ${formatPrintStamp()}`;
+
+      kpiGrid.replaceChildren(
+        makeKpi("Total Saldo Kas", formatIdr(data.totalCashSaldo), "in"),
+        makeKpi("Total Piutang", formatIdr(data.totalPiutang), "in", "Tagihan ke pelanggan"),
+        makeKpi("Total Hutang", formatIdr(data.totalHutang), "out", "Kewajiban ke supplier"),
+        makeKpi("Posisi Bersih", formatIdr(data.netPosition), data.netPosition >= 0 ? "in" : "out")
+      );
+
+      const container = el("div");
+
+      const boxCard = el("div", "card section-card");
+      const boxHead = el("div", "section-head");
+      boxHead.appendChild(el("h3", null, "Daftar Cashbox / Rekening"));
+      boxHead.appendChild(el("span", "badge", `${data.cashboxes.length} akun`));
+      boxCard.appendChild(boxHead);
+      if (!data.cashboxes.length) {
+        boxCard.appendChild(el("div", "empty-state", "Belum ada cashbox terdaftar."));
+      } else {
+        boxCard.appendChild(
+          buildTable(
+            [
+              { label: "Nama Akun" },
+              { label: "Tipe" },
+              { label: "Status" },
+              { label: "Saldo", num: true },
+            ],
+            (tbody) => {
+              data.cashboxes.forEach((b) => {
+                const tr = el("tr");
+                tr.appendChild(td(b.name));
+                tr.appendChild(td(b.boxType));
+                tr.appendChild(td(b.defaultBox ? "Utama" : "Tambahan"));
+                tr.appendChild(td(formatIdr(b.balance), "num text-in"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+      }
+      container.appendChild(boxCard);
+
+      const debtCard = el("div", "card section-card");
+      const debtHead = el("div", "section-head");
+      debtHead.appendChild(el("h3", null, "Daftar Hutang & Piutang"));
+      debtHead.appendChild(el("span", "badge", `${data.debts.length} catatan`));
+      debtCard.appendChild(debtHead);
+      if (!data.debts.length) {
+        debtCard.appendChild(el("div", "empty-state", "Belum ada catatan hutang atau piutang."));
+      } else {
+        debtCard.appendChild(
+          buildTable(
+            [
+              { label: "Jenis" },
+              { label: "Kontak" },
+              { label: "Referensi" },
+              { label: "Jatuh Tempo" },
+              { label: "Status" },
+              { label: "Sisa", num: true },
+            ],
+            (tbody) => {
+              data.debts.forEach((d) => {
+                const tr = el("tr");
+                tr.appendChild(td(d.kind));
+                tr.appendChild(td(d.contactName));
+                tr.appendChild(td(d.referenceInvoice));
+                tr.appendChild(td(d.dueDateText));
+                tr.appendChild(td(d.status));
+                tr.appendChild(td(formatIdr(d.remainingAmount), d.kind === "PIUTANG" ? "num text-in" : "num text-out"));
+                tbody.appendChild(tr);
+              });
+            }
+          )
+        );
+      }
+      container.appendChild(debtCard);
+      reportBody.replaceChildren(container);
+    }
+
+    async function loadOverview(forceRefresh) {
+      const ov = await fetchJson(`/api/overview${forceRefresh ? "?refresh=1" : ""}`);
+      state.overview = ov;
+      const storeName = (ov.storeProfile && ov.storeProfile.storeName) || "Toko KasirKu";
+      document.getElementById("sidebarStoreName").textContent = storeName;
+      document.getElementById("printStoreTitle").textContent = storeName;
+    }
+
+    async function loadActiveReport(forceRefresh) {
+      hideError();
+      const meta = REPORT_META[state.activeReport];
+      pageTitle.textContent = meta.title;
+      pageSubtitle.textContent = meta.subtitle;
+      updateCsvLink();
+
+      const qRefresh = forceRefresh ? "&refresh=1" : "";
+      try {
+        if (forceRefresh) {
+          await loadOverview(true);
+          renderFilters();
+        }
+        if (state.activeReport === "cash-flow") {
+          const data = await fetchJson(`/api/reports/cash-flow?period=${encodeURIComponent(state.period)}&cashboxId=${encodeURIComponent(state.cashboxId)}${qRefresh}`);
+          renderCashFlow(data);
+        } else if (state.activeReport === "stock-mutation") {
+          const data = await fetchJson(`/api/reports/stock-mutation?period=${encodeURIComponent(state.period)}&productId=${encodeURIComponent(state.productId)}${qRefresh}`);
+          renderStockMutation(data);
+        } else if (state.activeReport === "daily-sales") {
+          const data = await fetchJson(`/api/reports/daily-sales?date=${encodeURIComponent(state.dateIso)}${qRefresh}`);
+          renderDailySales(data);
+        } else if (state.activeReport === "best-sellers") {
+          const data = await fetchJson(`/api/reports/best-sellers?period=${encodeURIComponent(state.bestPeriod)}${qRefresh}`);
+          renderBestSellers(data);
+        } else if (state.activeReport === "general") {
+          const data = await fetchJson(`/api/reports/general?period=${encodeURIComponent(state.generalPeriod)}${qRefresh}`);
+          renderGeneralReport(data);
+        } else if (state.activeReport === "balance") {
+          const data = await fetchJson(`/api/reports/balance?_=1${qRefresh}`);
+          renderBalanceReport(data);
+        }
+      } catch (err) {
+        showError(err.message || "Terjadi kesalahan saat memuat laporan.");
+      }
+    }
+
+    document.querySelectorAll(".nav-item[data-report]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".nav-item[data-report]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.activeReport = btn.getAttribute("data-report");
+        renderFilters();
+        loadActiveReport(false);
+      });
+    });
+
+    refreshBtn.addEventListener("click", () => loadActiveReport(true));
+    printBtn.addEventListener("click", () => window.print());
+    logoutBtn.addEventListener("click", async () => {
+      await fetch("/api/logout", { method: "POST" });
+      window.location.href = "/login";
+    });
+
+    (async function init() {
+      try {
+        await loadOverview(false);
+        renderFilters();
+        await loadActiveReport(false);
+      } catch (err) {
+        showError(err.message || "Gagal menginisialisasi dashboard.");
+      }
+    })();
+  })();
+</script>
+{% endblock %}
