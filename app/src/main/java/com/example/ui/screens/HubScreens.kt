@@ -352,8 +352,8 @@ fun ReportsAndSettingsHubScreen(
             Text("Laporan Umum", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if ("LAPORAN_HARIAN" !in hidden) {
                 MenuHubTile(
-                    "Laporan Penjualan Harian",
-                    "Rincian penjualan harian, preview & cetak PDF A4",
+                    "Laporan Penjualan",
+                    "Rincian penjualan harian, bulanan, tahunan & cetak PDF A4",
                     Icons.Filled.PointOfSale,
                     onClick = { onOpenReports("PENJUALAN_HARIAN") }
                 )

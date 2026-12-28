@@ -44,7 +44,9 @@ data class DailySalesSummary(
     val totalCost: Double,
     val estimatedGrossProfit: Double,
     val paymentBreakdown: Map<String, Pair<Int, Double>>,
-    val itemSales: List<BestSellingProductStat> = emptyList()
+    val itemSales: List<BestSellingProductStat> = emptyList(),
+    val period: String = "HARIAN",
+    val periodLabel: String = formatDateOnly(dateMillis)
 )
 
 data class BestSellingProductStat(
@@ -73,11 +75,29 @@ object DailySalesPdfHelper {
 
     fun summarizeDailySales(
         transactions: List<ProductTransaction>,
-        targetDateMillis: Long
+        targetDateMillis: Long,
+        period: String = "HARIAN"
     ): DailySalesSummary {
         val targetCal = Calendar.getInstance().apply { timeInMillis = targetDateMillis }
+        val targetYear = targetCal.get(Calendar.YEAR)
+        val targetMonth = targetCal.get(Calendar.MONTH)
+        val periodLabel = when (period) {
+            "HARIAN" -> formatDateOnly(targetDateMillis)
+            "BULANAN" -> formatMonthYear(targetDateMillis)
+            "TAHUNAN" -> "Tahun $targetYear"
+            else -> "Semua Periode"
+        }
+
         val dailySales = transactions
-            .filter { it.txType == "PENJUALAN" && isSameDay(it.epochMillis, targetCal) }
+            .filter { tx ->
+                if (tx.txType != "PENJUALAN") return@filter false
+                when (period) {
+                    "HARIAN" -> isSameDay(tx.epochMillis, targetCal)
+                    "BULANAN" -> isSameMonth(tx.epochMillis, targetYear, targetMonth)
+                    "TAHUNAN" -> isSameYear(tx.epochMillis, targetYear)
+                    else -> true
+                }
+            }
             .sortedBy { it.epochMillis }
 
         val totalTransactions = dailySales.size
@@ -112,7 +132,9 @@ object DailySalesPdfHelper {
             totalCost = totalCost,
             estimatedGrossProfit = estimatedGrossProfit,
             paymentBreakdown = breakdown,
-            itemSales = itemSales
+            itemSales = itemSales,
+            period = period,
+            periodLabel = periodLabel
         )
     }
 
@@ -388,7 +410,7 @@ object DailySalesPdfHelper {
     ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
         val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.dateMillis))
-        val outFile = File(dir, "laporan_penjualan_harian_${dateSlug}_${System.currentTimeMillis()}.pdf")
+        val outFile = File(dir, "laporan_penjualan_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
 
         val pdfDocument = PdfDocument()
         try {
@@ -439,7 +461,7 @@ object DailySalesPdfHelper {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Laporan Penjualan Harian - ${formatDateOnly(summary.dateMillis)}")
+                putExtra(Intent.EXTRA_SUBJECT, "Laporan Penjualan - ${summary.periodLabel}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(sendIntent, "Bagikan Laporan PDF A4").apply {
@@ -466,7 +488,7 @@ object DailySalesPdfHelper {
                 ?: return Result.failure(IllegalStateException("Layanan Print Android tidak tersedia."))
 
             val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.dateMillis))
-            val jobName = "KasirKu_Penjualan_Harian_$dateLabel"
+            val jobName = "KasirKu_Laporan_Penjualan_${summary.period}_$dateLabel"
 
             val adapter = object : PrintDocumentAdapter() {
                 override fun onLayout(
@@ -642,8 +664,8 @@ object DailySalesPdfHelper {
             canvas.drawLine(MARGIN, y, pageW - MARGIN, y, dividerPaint)
             y += 16f
 
-            canvas.drawText("LAPORAN PENJUALAN HARIAN", MARGIN, y, titlePaint)
-            canvas.drawText("Tanggal: ${formatDateOnly(summary.dateMillis)}", pageW - MARGIN, y, metaRightPaint)
+            canvas.drawText("LAPORAN PENJUALAN", MARGIN, y, titlePaint)
+            canvas.drawText("Periode: ${summary.periodLabel}", pageW - MARGIN, y, metaRightPaint)
             y += 13f
             canvas.drawText("Dicetak: ${formatDateTime(System.currentTimeMillis())}", MARGIN, y, metaPaint)
             y += 14f
@@ -677,7 +699,7 @@ object DailySalesPdfHelper {
             y += 18f
         } else {
             canvas.drawText(
-                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Laporan Penjualan (${formatDateOnly(summary.dateMillis)})",
+                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Laporan Penjualan (${summary.periodLabel})",
                 MARGIN,
                 y + 10f,
                 metaPaint
@@ -718,7 +740,7 @@ object DailySalesPdfHelper {
 
             val headerTextY = y + 14.5f
             canvas.drawText("No", colNo, headerTextY, tableHeaderTextPaint)
-            canvas.drawText("Jam", colTime, headerTextY, tableHeaderTextPaint)
+            canvas.drawText(if (summary.period == "HARIAN") "Jam" else "Tgl", colTime, headerTextY, tableHeaderTextPaint)
             canvas.drawText("No. Nota", colInv, headerTextY, tableHeaderTextPaint)
             canvas.drawText("Pelanggan", colCust, headerTextY, tableHeaderTextPaint)
             canvas.drawText("Kasir", colKasir, headerTextY, tableHeaderTextPaint)
@@ -730,20 +752,22 @@ object DailySalesPdfHelper {
             if (plan.notaEntries.isEmpty()) {
                 y += 24f
                 canvas.drawText(
-                    "Tidak ada transaksi penjualan tercatat pada tanggal ${formatDateOnly(summary.dateMillis)}.",
+                    "Tidak ada transaksi penjualan tercatat pada periode ${summary.periodLabel}.",
                     MARGIN + 6f,
                     y,
                     metaPaint
                 )
             } else {
+                val shortDateFmt = SimpleDateFormat("dd/MM", Locale.forLanguageTag("id-ID"))
                 plan.notaEntries.forEach { entry ->
                     val tx = entry.tx
                     canvas.drawRect(MARGIN, y, pageW - MARGIN, y + rowH, notaHeaderBgPaint)
                     val rowTextY = y + 14.5f
                     val itemQty = tx.items.sumOf { it.quantity }
                     val invLabel = if (entry.isContinuation) "${tx.invoiceNumber} (lanj.)" else tx.invoiceNumber
+                    val timeOrDate = if (summary.period == "HARIAN") formatTimeOnly(tx.epochMillis) else shortDateFmt.format(Date(tx.epochMillis))
                     canvas.drawText("${entry.notaNumber}", colNo, rowTextY, cellBoldPaint)
-                    canvas.drawText(formatTimeOnly(tx.epochMillis), colTime, rowTextY, cellPaint)
+                    canvas.drawText(timeOrDate, colTime, rowTextY, cellPaint)
                     canvas.drawText(ellipsize(invLabel, cellBoldPaint, 104f), colInv, rowTextY, cellBoldPaint)
                     canvas.drawText(ellipsize(tx.contactName.ifBlank { "Umum" }, cellPaint, 84f), colCust, rowTextY, cellPaint)
                     canvas.drawText(ellipsize(tx.operatorName.ifBlank { "Owner" }, cellPaint, 70f), colKasir, rowTextY, cellPaint)
@@ -863,7 +887,7 @@ object DailySalesPdfHelper {
         // Footer on every page
         val footerY = pageH - 22f
         canvas.drawLine(MARGIN, footerY - 12f, pageW - MARGIN, footerY - 12f, dividerPaint)
-        canvas.drawText("KasirKu • Laporan Penjualan Harian (A4)", MARGIN, footerY, metaPaint)
+        canvas.drawText("KasirKu • Laporan Penjualan (A4)", MARGIN, footerY, metaPaint)
         canvas.drawText("Halaman ${pageIndex + 1} dari $totalPages", pageW - MARGIN, footerY, metaRightPaint)
     }
 

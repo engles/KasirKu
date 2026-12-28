@@ -1043,5 +1043,94 @@ class PosFeaturesRobolectricTest {
         assertEquals(30L, yearSummary.productJournals.first().closingStock)
         assertEquals("Tahunan (2025)", yearSummary.periodLabel)
     }
+
+    @Test
+    fun `stock mutation REKAP_PRODUK renders compact summary A4 bitmaps and summary-only csv`() {
+        val now = System.currentTimeMillis()
+        val products = (1..26).map { idx ->
+            Product(id = "p_$idx", name = "Barang Ringkas $idx", unit = "Pcs", stock = idx.toLong() * 2L)
+        }
+        val txs = products.mapIndexed { idx, p ->
+            ProductTransaction(
+                id = "tx_$idx",
+                invoiceNumber = "INV-$idx",
+                txType = "PENJUALAN",
+                epochMillis = now - idx * 1000L,
+                items = listOf(TransactionLineItem(productId = p.id, productName = p.name, quantity = 1L))
+            )
+        }
+
+        val summary = StockMutationPdfHelper.summarizeStockMutations(
+            transactions = txs,
+            products = products,
+            period = "BULANAN",
+            productId = "ALL",
+            nowMillis = now
+        )
+        val store = StoreProfile(storeName = "Toko Ringkas")
+
+        val summaryCsv = StockMutationPdfHelper.buildStockMutationCsv(summary, store, viewMode = "REKAP_PRODUK")
+        assertTrue(summaryCsv.contains("REKAP RINGKAS MUTASI STOK - Toko Ringkas"))
+        assertTrue(summaryCsv.contains("REKAP PER PRODUK"))
+        assertFalse(summaryCsv.contains("JURNAL MUTASI STOK PER BARANG"))
+
+        val summaryBitmaps = StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(
+            summary = summary,
+            store = store,
+            scale = 1.0f,
+            viewMode = "REKAP_PRODUK"
+        )
+        // 26 products > 22 rows on page 1 => 2 A4 pages
+        assertEquals(2, summaryBitmaps.size)
+        assertEquals(StockMutationPdfHelper.A4_WIDTH_PT, summaryBitmaps.first().width)
+        assertEquals(StockMutationPdfHelper.A4_HEIGHT_PT, summaryBitmaps.first().height)
+    }
+
+    @Test
+    fun `sales report supports HARIAN BULANAN TAHUNAN and SEMUA periods`() {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(2025, java.util.Calendar.JULY, 10, 10, 0, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val july10 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.JULY, 25, 16, 0, 0)
+        val july25 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.OCTOBER, 3, 12, 0, 0)
+        val oct03 = cal.timeInMillis
+
+        cal.set(2026, java.util.Calendar.JANUARY, 5, 9, 0, 0)
+        val jan2026 = cal.timeInMillis
+
+        val txs = listOf(
+            ProductTransaction(invoiceNumber = "INV-1", txType = "PENJUALAN", totalAmount = 10_000.0, subtotal = 10_000.0, epochMillis = july10),
+            ProductTransaction(invoiceNumber = "INV-2", txType = "PENJUALAN", totalAmount = 20_000.0, subtotal = 20_000.0, epochMillis = july25),
+            ProductTransaction(invoiceNumber = "INV-3", txType = "PENJUALAN", totalAmount = 30_000.0, subtotal = 30_000.0, epochMillis = oct03),
+            ProductTransaction(invoiceNumber = "INV-4", txType = "PENJUALAN", totalAmount = 40_000.0, subtotal = 40_000.0, epochMillis = jan2026)
+        )
+
+        val daily = DailySalesPdfHelper.summarizeDailySales(txs, july10, period = "HARIAN")
+        assertEquals(1, daily.totalTransactions)
+        assertEquals(10_000.0, daily.totalSales, 0.01)
+
+        val monthly = DailySalesPdfHelper.summarizeDailySales(txs, july10, period = "BULANAN")
+        assertEquals(2, monthly.totalTransactions)
+        assertEquals(30_000.0, monthly.totalSales, 0.01)
+        assertTrue(monthly.periodLabel.contains("2025"))
+
+        val yearly = DailySalesPdfHelper.summarizeDailySales(txs, july10, period = "TAHUNAN")
+        assertEquals(3, yearly.totalTransactions)
+        assertEquals(60_000.0, yearly.totalSales, 0.01)
+        assertEquals("Tahun 2025", yearly.periodLabel)
+
+        val all = DailySalesPdfHelper.summarizeDailySales(txs, july10, period = "SEMUA")
+        assertEquals(4, all.totalTransactions)
+        assertEquals(100_000.0, all.totalSales, 0.01)
+        assertEquals("Semua Periode", all.periodLabel)
+
+        val bitmaps = DailySalesPdfHelper.renderDailySalesA4PreviewBitmaps(monthly, StoreProfile(storeName = "KasirKu"), scale = 1.0f)
+        assertEquals(1, bitmaps.size)
+    }
 }
+
 

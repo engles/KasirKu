@@ -83,6 +83,7 @@ fun ReportsScreen(
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var bestSellerPeriod by remember { mutableStateOf("SEMUA") }
     var dailyDetailMode by remember { mutableStateOf("SEMUA") }
+    var salesPeriod by remember { mutableStateOf("HARIAN") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var cashFlowPeriod by remember { mutableStateOf("BULANAN") }
     var cashFlowDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -100,8 +101,8 @@ fun ReportsScreen(
     val curYear = nowCal.get(Calendar.YEAR)
     val curMonth = nowCal.get(Calendar.MONTH)
 
-    val dailySalesSummary = remember(prodTxs, selectedDateMillis) {
-        DailySalesPdfHelper.summarizeDailySales(prodTxs, selectedDateMillis)
+    val dailySalesSummary = remember(prodTxs, selectedDateMillis, salesPeriod) {
+        DailySalesPdfHelper.summarizeDailySales(prodTxs, selectedDateMillis, period = salesPeriod)
     }
     val todaySalesSummary = remember(prodTxs) {
         DailySalesPdfHelper.summarizeDailySales(prodTxs, System.currentTimeMillis())
@@ -203,14 +204,23 @@ fun ReportsScreen(
         StockMutationA4PreviewDialog(
             summary = stockMutationSummary,
             store = store,
+            viewMode = stockMutationViewMode,
             onDismiss = { showStockMutationA4Preview = false },
             onPrintA4 = {
-                StockMutationPdfHelper.printStockMutationA4Pdf(context, stockMutationSummary, store)
-                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+                StockMutationPdfHelper.printStockMutationA4Pdf(
+                    context = context,
+                    summary = stockMutationSummary,
+                    store = store,
+                    viewMode = stockMutationViewMode
+                ).onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
             },
             onSharePdfA4 = {
-                StockMutationPdfHelper.shareStockMutationA4Pdf(context, stockMutationSummary, store)
-                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                StockMutationPdfHelper.shareStockMutationA4Pdf(
+                    context = context,
+                    summary = stockMutationSummary,
+                    store = store,
+                    viewMode = stockMutationViewMode
+                ).onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
             }
         )
     }
@@ -219,14 +229,14 @@ fun ReportsScreen(
         topBar = {
             KasirTopBar(
                 title = when (activeTab) {
-                    "PENJUALAN_HARIAN" -> "Laporan Penjualan Harian"
+                    "PENJUALAN_HARIAN" -> "Laporan Penjualan"
                     "ARUS_KAS" -> "Laporan Arus Kas"
                     "MUTASI_STOK" -> "Laporan Mutasi Stok"
                     "PRODUK_TERLARIS" -> "Produk Terlaris"
                     else -> "Laporan Umum"
                 },
                 subtitle = when (activeTab) {
-                    "PENJUALAN_HARIAN" -> "${formatDateOnly(selectedDateMillis)} • Cetak PDF A4"
+                    "PENJUALAN_HARIAN" -> "${dailySalesSummary.periodLabel} • Cetak PDF A4"
                     "ARUS_KAS" -> "${cashFlowSummary.periodLabel} • Debet, Kredit & Saldo"
                     "MUTASI_STOK" -> "${stockMutationSummary.periodLabel} • Masuk, Keluar & Saldo"
                     "PRODUK_TERLARIS" -> "Peringkat item berdasarkan jumlah & frekuensi terjual"
@@ -260,10 +270,10 @@ fun ReportsScreen(
                         onClick = {
                             val csv = when (activeTab) {
                                 "ARUS_KAS" -> CashFlowPdfHelper.buildCashFlowCsv(cashFlowSummary, store)
-                                "MUTASI_STOK" -> StockMutationPdfHelper.buildStockMutationCsv(stockMutationSummary, store)
+                                "MUTASI_STOK" -> StockMutationPdfHelper.buildStockMutationCsv(stockMutationSummary, store, viewMode = stockMutationViewMode)
                                 "PENJUALAN_HARIAN" -> buildString {
-                                    appendLine("LAPORAN PENJUALAN HARIAN - ${store.storeName}")
-                                    appendLine("Tanggal,${formatDateOnly(selectedDateMillis)}")
+                                    appendLine("LAPORAN PENJUALAN (${dailySalesSummary.periodLabel}) - ${store.storeName}")
+                                    appendLine("Periode,${dailySalesSummary.periodLabel}")
                                     appendLine("Omzet Penjualan,${dailySalesSummary.totalSales.toLong()}")
                                     appendLine("Jumlah Transaksi,${dailySalesSummary.totalTransactions}")
                                     appendLine()
@@ -271,7 +281,8 @@ fun ReportsScreen(
                                     appendLine("No Nota,Waktu,Pelanggan,Kasir,Metode,Item,Total")
                                     dailySalesSummary.sales.forEach { tx ->
                                         val qty = tx.items.sumOf { it.quantity }
-                                        appendLine("${tx.invoiceNumber},${formatTimeOnly(tx.epochMillis)},${tx.contactName},${tx.operatorName},${tx.paymentMethod},$qty,${tx.totalAmount.toLong()}")
+                                        val waktu = if (salesPeriod == "HARIAN") formatTimeOnly(tx.epochMillis) else formatDateTime(tx.epochMillis)
+                                        appendLine("${tx.invoiceNumber},\"$waktu\",${tx.contactName},${tx.operatorName},${tx.paymentMethod},$qty,${tx.totalAmount.toLong()}")
                                     }
                                     appendLine()
                                     appendLine("LAPORAN PER ITEM")
@@ -342,7 +353,7 @@ fun ReportsScreen(
                 listOf(
                     "ARUS_KAS" to "Arus Kas",
                     "MUTASI_STOK" to "Mutasi Stok",
-                    "PENJUALAN_HARIAN" to "Penjualan Harian",
+                    "PENJUALAN_HARIAN" to "Laporan Penjualan",
                     "PRODUK_TERLARIS" to "Produk Terlaris",
                     "HARIAN" to "Laporan Harian",
                     "BULANAN" to "Laporan Bulanan",
@@ -359,45 +370,32 @@ fun ReportsScreen(
             }
 
             if (activeTab == "PENJUALAN_HARIAN") {
-                val isToday = isSameDay(selectedDateMillis, Calendar.getInstance())
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(onClick = { selectedDateMillis -= 86_400_000L }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Hari Sebelumnya")
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = formatDateOnly(selectedDateMillis),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isToday) "Hari Ini • ${dailySalesSummary.totalTransactions} transaksi" else "${dailySalesSummary.totalTransactions} transaksi",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (!isToday) {
-                                TextButton(onClick = { selectedDateMillis = System.currentTimeMillis() }) {
-                                    Text("Hari Ini")
-                                }
-                            }
-                            IconButton(onClick = { selectedDateMillis += 86_400_000L }) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Hari Berikutnya")
-                            }
-                        }
+                    listOf(
+                        "HARIAN" to "Harian",
+                        "BULANAN" to "Bulanan",
+                        "TAHUNAN" to "Tahunan",
+                        "SEMUA" to "Semua"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = salesPeriod == key,
+                            onClick = { salesPeriod = key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("sales_period_${key.lowercase()}")
+                        )
                     }
                 }
+
+                ReportPeriodDateSelector(
+                    period = salesPeriod,
+                    selectedMillis = selectedDateMillis,
+                    onSelectedMillisChange = { selectedDateMillis = it },
+                    subtitle = "${dailySalesSummary.totalTransactions} transaksi",
+                    testTagPrefix = "sales_date"
+                )
 
                 // Preview A4 & Print A4 buttons
                 Row(
@@ -498,8 +496,8 @@ fun ReportsScreen(
                 if (dailySalesSummary.sales.isEmpty()) {
                     EmptyStateCard(
                         icon = Icons.Filled.PointOfSale,
-                        title = "Belum Ada Penjualan Harian",
-                        description = "Belum ada transaksi penjualan pada tanggal ${formatDateOnly(selectedDateMillis)}."
+                        title = "Belum Ada Transaksi Penjualan",
+                        description = "Belum ada transaksi penjualan pada periode ${dailySalesSummary.periodLabel}."
                     )
                 } else {
                     if (dailyDetailMode == "SEMUA" || dailyDetailMode == "PER_NOTA") {
@@ -534,7 +532,11 @@ fun ReportsScreen(
                                             color = MaterialTheme.colorScheme.primaryContainer
                                         ) {
                                             Text(
-                                                text = "${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}",
+                                                text = if (salesPeriod == "HARIAN") {
+                                                    "${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}"
+                                                } else {
+                                                    "${formatDateOnly(tx.epochMillis)} • ${formatTimeOnly(tx.epochMillis)} • ${tx.paymentMethod}"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1123,8 +1125,12 @@ fun ReportsScreen(
                     }
                     Button(
                         onClick = {
-                            StockMutationPdfHelper.printStockMutationA4Pdf(context, stockMutationSummary, store)
-                                .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
+                            StockMutationPdfHelper.printStockMutationA4Pdf(
+                                context = context,
+                                summary = stockMutationSummary,
+                                store = store,
+                                viewMode = stockMutationViewMode
+                            ).onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membuka dialog cetak A4") }
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -1614,28 +1620,38 @@ fun ReportsScreen(
                     Text("Ekspor Arus Kas (CSV)")
                 }
             } else if (activeTab == "MUTASI_STOK") {
+                val isSummaryMode = stockMutationViewMode == "REKAP_PRODUK"
                 OutlinedButton(
                     onClick = {
-                        StockMutationPdfHelper.shareStockMutationA4Pdf(context, stockMutationSummary, store)
-                            .onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
+                        StockMutationPdfHelper.shareStockMutationA4Pdf(
+                            context = context,
+                            summary = stockMutationSummary,
+                            store = store,
+                            viewMode = stockMutationViewMode
+                        ).onFailure { viewModel.showMessage(it.localizedMessage ?: "Gagal membagikan PDF A4") }
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("stock_mutation_share_a4_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Bagikan File PDF A4")
+                    Text(if (isSummaryMode) "Bagikan PDF Rekap Ringkas A4" else "Bagikan PDF Jurnal A4")
                 }
                 Button(
                     onClick = {
-                        val csv = StockMutationPdfHelper.buildStockMutationCsv(stockMutationSummary, store)
+                        val csv = StockMutationPdfHelper.buildStockMutationCsv(
+                            summary = stockMutationSummary,
+                            store = store,
+                            viewMode = stockMutationViewMode
+                        )
+                        val filePrefix = if (isSummaryMode) "rekap_mutasi_stok" else "jurnal_mutasi_stok"
                         ReceiptSharePrinterHelper.shareCacheFile(
                             context = context,
                             subFolder = "reports",
-                            fileName = "laporan_mutasi_stok_${stockMutationPeriod.lowercase()}.csv",
+                            fileName = "${filePrefix}_${stockMutationPeriod.lowercase()}.csv",
                             mimeType = "text/csv",
                             content = csv,
-                            chooserTitle = "Ekspor Laporan Mutasi Stok (CSV)"
+                            chooserTitle = if (isSummaryMode) "Ekspor Rekap Mutasi Stok (CSV)" else "Ekspor Jurnal Mutasi Stok (CSV)"
                         )
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("stock_mutation_export_csv_button"),
@@ -1643,7 +1659,7 @@ fun ReportsScreen(
                 ) {
                     Icon(Icons.Filled.CloudUpload, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Ekspor Mutasi Stok (CSV)")
+                    Text(if (isSummaryMode) "Ekspor Rekap Ringkas (CSV)" else "Ekspor Jurnal Mutasi Stok (CSV)")
                 }
             } else {
                 Button(
@@ -1733,15 +1749,21 @@ private fun CashFlowA4PreviewDialog(
 private fun StockMutationA4PreviewDialog(
     summary: StockMutationReportSummary,
     store: StoreProfile,
+    viewMode: String,
     onDismiss: () -> Unit,
     onPrintA4: () -> Unit,
     onSharePdfA4: () -> Unit
 ) {
-    val pageBitmaps = remember(summary, store) {
-        StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(summary, store, scale = 1.5f)
+    val pageBitmaps = remember(summary, store, viewMode) {
+        StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(
+            summary = summary,
+            store = store,
+            scale = 1.5f,
+            viewMode = viewMode
+        )
     }
     A4PdfPreviewDialog(
-        title = "Preview Mutasi Stok A4",
+        title = if (viewMode == "REKAP_PRODUK") "Preview Rekap Mutasi Stok A4" else "Preview Jurnal Mutasi Stok A4",
         pageBitmaps = pageBitmaps,
         shareTestTag = "stock_mutation_a4_preview_share_button",
         printTestTag = "stock_mutation_a4_preview_print_button",

@@ -107,6 +107,9 @@ object StockMutationPdfHelper {
     private const val JOURNAL_EMPTY_H = 18f
     private const val JOURNAL_CLOSING_H = 19f
     private const val JOURNAL_GAP_H = 7f
+    private const val SUMMARY_FIRST_PAGE_ROWS = 22
+    private const val SUMMARY_NEXT_PAGE_ROWS = 32
+    private const val SUMMARY_ROW_H = 22f
 
     internal sealed class JournalPdfLine(val height: Float) {
         data class ProductHeader(val journal: ProductStockJournal) : JournalPdfLine(JOURNAL_HEADER_H)
@@ -424,15 +427,55 @@ object StockMutationPdfHelper {
         return if (pages.isEmpty()) listOf(emptyList()) else pages
     }
 
+    internal fun paginateSummaryRows(
+        rows: List<ProductStockMutationSummary>
+    ): List<List<ProductStockMutationSummary>> {
+        if (rows.isEmpty()) return listOf(emptyList())
+        val pages = mutableListOf<List<ProductStockMutationSummary>>()
+        pages.add(rows.take(SUMMARY_FIRST_PAGE_ROWS))
+        var offset = SUMMARY_FIRST_PAGE_ROWS
+        while (offset < rows.size) {
+            val end = (offset + SUMMARY_NEXT_PAGE_ROWS).coerceAtMost(rows.size)
+            pages.add(rows.subList(offset, end))
+            offset = end
+        }
+        return pages
+    }
+
     fun renderStockMutationA4PreviewBitmaps(
         summary: StockMutationReportSummary,
         store: StoreProfile,
-        scale: Float = 1.5f
+        scale: Float = 1.5f,
+        viewMode: String = "JURNAL"
     ): List<Bitmap> {
-        val pages = paginateJournalLines(buildJournalPdfLines(summary))
-        val totalPages = pages.size
         val bmpW = (A4_WIDTH_PT * scale).roundToInt()
         val bmpH = (A4_HEIGHT_PT * scale).roundToInt()
+
+        if (viewMode == "REKAP_PRODUK") {
+            val pages = paginateSummaryRows(summary.productSummaries)
+            val totalPages = pages.size
+            var runningStart = 1
+            return pages.mapIndexed { idx, pageRows ->
+                val startNum = runningStart
+                runningStart += pageRows.size
+                val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.scale(scale, scale)
+                drawSummaryPageToCanvas(
+                    canvas = canvas,
+                    pageIndex = idx,
+                    totalPages = totalPages,
+                    startIndex = startNum,
+                    pageRows = pageRows,
+                    summary = summary,
+                    store = store
+                )
+                bitmap
+            }
+        }
+
+        val pages = paginateJournalLines(buildJournalPdfLines(summary))
+        val totalPages = pages.size
 
         return pages.mapIndexed { idx, pageLines ->
             val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
@@ -453,15 +496,17 @@ object StockMutationPdfHelper {
     fun generateStockMutationA4PdfFile(
         context: Context,
         summary: StockMutationReportSummary,
-        store: StoreProfile
+        store: StoreProfile,
+        viewMode: String = "JURNAL"
     ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
         val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
-        val outFile = File(dir, "jurnal_mutasi_stok_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
+        val prefix = if (viewMode == "REKAP_PRODUK") "rekap_mutasi_stok" else "jurnal_mutasi_stok"
+        val outFile = File(dir, "${prefix}_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
 
         val pdfDocument = PdfDocument()
         try {
-            writePagesToPdfDocument(pdfDocument, summary, store)
+            writePagesToPdfDocument(pdfDocument, summary, store, viewMode)
             FileOutputStream(outFile).use { out ->
                 pdfDocument.writeTo(out)
             }
@@ -474,8 +519,36 @@ object StockMutationPdfHelper {
     private fun writePagesToPdfDocument(
         pdfDocument: PdfDocument,
         summary: StockMutationReportSummary,
-        store: StoreProfile
+        store: StoreProfile,
+        viewMode: String = "JURNAL"
     ) {
+        if (viewMode == "REKAP_PRODUK") {
+            val pages = paginateSummaryRows(summary.productSummaries)
+            val totalPages = pages.size
+            var runningStart = 1
+            pages.forEachIndexed { idx, pageRows ->
+                val startNum = runningStart
+                runningStart += pageRows.size
+                val pageInfo = PdfDocument.PageInfo.Builder(
+                    A4_WIDTH_PT,
+                    A4_HEIGHT_PT,
+                    idx + 1
+                ).create()
+                val page = pdfDocument.startPage(pageInfo)
+                drawSummaryPageToCanvas(
+                    canvas = page.canvas,
+                    pageIndex = idx,
+                    totalPages = totalPages,
+                    startIndex = startNum,
+                    pageRows = pageRows,
+                    summary = summary,
+                    store = store
+                )
+                pdfDocument.finishPage(page)
+            }
+            return
+        }
+
         val pages = paginateJournalLines(buildJournalPdfLines(summary))
         val totalPages = pages.size
         pages.forEachIndexed { idx, pageLines ->
@@ -500,18 +573,20 @@ object StockMutationPdfHelper {
     fun shareStockMutationA4Pdf(
         context: Context,
         summary: StockMutationReportSummary,
-        store: StoreProfile
+        store: StoreProfile,
+        viewMode: String = "JURNAL"
     ): Result<Unit> {
         return try {
-            val file = generateStockMutationA4PdfFile(context, summary, store)
+            val file = generateStockMutationA4PdfFile(context, summary, store, viewMode)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val docTitle = if (viewMode == "REKAP_PRODUK") "Rekap Ringkas Mutasi Stok" else "Jurnal Mutasi Stok"
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Jurnal Mutasi Stok - ${summary.periodLabel}")
+                putExtra(Intent.EXTRA_SUBJECT, "$docTitle - ${summary.periodLabel}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(sendIntent, "Bagikan Jurnal Mutasi Stok PDF A4").apply {
+            val chooser = Intent.createChooser(sendIntent, "Bagikan $docTitle PDF A4").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -526,7 +601,8 @@ object StockMutationPdfHelper {
     fun printStockMutationA4Pdf(
         context: Context,
         summary: StockMutationReportSummary,
-        store: StoreProfile
+        store: StoreProfile,
+        viewMode: String = "JURNAL"
     ): Result<Unit> {
         return try {
             val activity = context.findActivity()
@@ -535,7 +611,8 @@ object StockMutationPdfHelper {
                 ?: return Result.failure(IllegalStateException("Layanan Print Android tidak tersedia."))
 
             val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
-            val jobName = "KasirKu_Mutasi_Stok_${summary.period}_$dateLabel"
+            val modePrefix = if (viewMode == "REKAP_PRODUK") "KasirKu_Rekap_Mutasi_Stok" else "KasirKu_Mutasi_Stok"
+            val jobName = "${modePrefix}_${summary.period}_$dateLabel"
 
             val adapter = object : PrintDocumentAdapter() {
                 override fun onLayout(
@@ -549,7 +626,11 @@ object StockMutationPdfHelper {
                         callback.onLayoutCancelled()
                         return
                     }
-                    val pageCount = paginateJournalLines(buildJournalPdfLines(summary)).size
+                    val pageCount = if (viewMode == "REKAP_PRODUK") {
+                        paginateSummaryRows(summary.productSummaries).size
+                    } else {
+                        paginateJournalLines(buildJournalPdfLines(summary)).size
+                    }
                     val info = PrintDocumentInfo.Builder("$jobName.pdf")
                         .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                         .setPageCount(pageCount)
@@ -573,7 +654,7 @@ object StockMutationPdfHelper {
                     }
                     val pdfDocument = PdfDocument()
                     try {
-                        writePagesToPdfDocument(pdfDocument, summary, store)
+                        writePagesToPdfDocument(pdfDocument, summary, store, viewMode)
                         FileOutputStream(destination.fileDescriptor).use { out ->
                             pdfDocument.writeTo(out)
                         }
@@ -600,10 +681,19 @@ object StockMutationPdfHelper {
         }
     }
 
-    fun buildStockMutationCsv(summary: StockMutationReportSummary, store: StoreProfile): String {
+    fun buildStockMutationCsv(
+        summary: StockMutationReportSummary,
+        store: StoreProfile,
+        viewMode: String = "JURNAL"
+    ): String {
         val dateFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("id-ID"))
         return buildString {
-            appendLine("LAPORAN MUTASI STOK - ${store.storeName}")
+            val headerTitle = if (viewMode == "REKAP_PRODUK") {
+                "REKAP RINGKAS MUTASI STOK - ${store.storeName}"
+            } else {
+                "LAPORAN MUTASI STOK - ${store.storeName}"
+            }
+            appendLine(headerTitle)
             appendLine("Periode,${summary.periodLabel}")
             appendLine("Filter Produk,${summary.productFilterName}")
             appendLine("Stok Awal,${summary.openingStock}")
@@ -611,21 +701,23 @@ object StockMutationPdfHelper {
             appendLine("Stok Keluar,${summary.totalOut}")
             appendLine("Stok Akhir,${summary.totalCurrentStock}")
             appendLine()
-            appendLine("JURNAL MUTASI STOK PER BARANG")
-            summary.productJournals.forEach { journal ->
-                val escProd = journal.productName.replace("\"", "\"\"")
-                appendLine("Produk,\"$escProd\",\"${journal.unit}\"")
-                appendLine("No,Tanggal,No Nota,Jenis Transaksi,Masuk,Keluar,Saldo Stok,Kontak")
-                appendLine("-,Awal,,\"Saldo Awal\",,,${journal.openingStock},")
-                journal.rows.forEach { row ->
-                    val escContact = row.contactName.replace("\"", "\"\"")
-                    val escInv = row.invoiceNumber.replace("\"", "\"\"")
-                    appendLine(
-                        "${row.index},${dateFmt.format(Date(row.epochMillis))},\"$escInv\",\"${row.typeLabel}\",${row.qtyIn},${row.qtyOut},${row.runningStock},\"$escContact\""
-                    )
+            if (viewMode != "REKAP_PRODUK") {
+                appendLine("JURNAL MUTASI STOK PER BARANG")
+                summary.productJournals.forEach { journal ->
+                    val escProd = journal.productName.replace("\"", "\"\"")
+                    appendLine("Produk,\"$escProd\",\"${journal.unit}\"")
+                    appendLine("No,Tanggal,No Nota,Jenis Transaksi,Masuk,Keluar,Saldo Stok,Kontak")
+                    appendLine("-,Awal,,\"Saldo Awal\",,,${journal.openingStock},")
+                    journal.rows.forEach { row ->
+                        val escContact = row.contactName.replace("\"", "\"\"")
+                        val escInv = row.invoiceNumber.replace("\"", "\"\"")
+                        appendLine(
+                            "${row.index},${dateFmt.format(Date(row.epochMillis))},\"$escInv\",\"${row.typeLabel}\",${row.qtyIn},${row.qtyOut},${row.runningStock},\"$escContact\""
+                        )
+                    }
+                    appendLine("-,Akhir,,\"Saldo Akhir\",${journal.totalIn},${journal.totalOut},${journal.closingStock},")
+                    appendLine()
                 }
-                appendLine("-,Akhir,,\"Saldo Akhir\",${journal.totalIn},${journal.totalOut},${journal.closingStock},")
-                appendLine()
             }
             appendLine("REKAP PER PRODUK")
             appendLine("Nama Produk,Satuan,Stok Awal,Masuk,Keluar,Net,Stok Akhir,Jumlah Transaksi")
@@ -1033,6 +1125,314 @@ object StockMutationPdfHelper {
         val footerY = pageH - 22f
         canvas.drawLine(xLeft, footerY - 12f, xRight, footerY - 12f, gridPaint)
         canvas.drawText("KasirKu • Jurnal Mutasi Stok Per Barang", xLeft, footerY, metaPaint)
+        canvas.drawText("Halaman ${pageIndex + 1} dari $totalPages", xRight, footerY, metaRightPaint)
+    }
+
+    private fun drawSummaryPageToCanvas(
+        canvas: Canvas,
+        pageIndex: Int,
+        totalPages: Int,
+        startIndex: Int,
+        pageRows: List<ProductStockMutationSummary>,
+        summary: StockMutationReportSummary,
+        store: StoreProfile
+    ) {
+        val pageW = A4_WIDTH_PT.toFloat()
+        val pageH = A4_HEIGHT_PT.toFloat()
+        val contentW = pageW - MARGIN * 2
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRect(0f, 0f, pageW, pageH, bgPaint)
+
+        val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            textSize = 15.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#41544C")
+            textSize = 9f
+        }
+        val metaRightPaint = Paint(metaPaint).apply {
+            textAlign = Paint.Align.RIGHT
+        }
+        val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F4F8F6")
+        }
+        val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#C4D3CB")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+        }
+        val cardLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#41544C")
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val inValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#16A34A")
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val outValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DC2626")
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val balValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+        }
+        val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 8.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val headerRightPaint = Paint(headerTextPaint).apply {
+            textAlign = Paint.Align.RIGHT
+        }
+        val zebraBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F9FBFA")
+        }
+        val totalRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D5E7DF")
+        }
+        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#C7D3CC")
+            strokeWidth = 0.7f
+        }
+        val doubleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            strokeWidth = 1.3f
+        }
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 8.1f
+        }
+        val cellBoldPaint = Paint(cellPaint).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val cellSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#556960")
+            textSize = 6.9f
+        }
+        val numRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111C18")
+            textSize = 8.1f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            textAlign = Paint.Align.RIGHT
+        }
+        val numBoldRightPaint = Paint(numRightPaint).apply {
+            color = Color.parseColor("#0B4F3F")
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val numInRightPaint = Paint(numRightPaint).apply {
+            color = Color.parseColor("#15803D")
+        }
+        val numOutRightPaint = Paint(numRightPaint).apply {
+            color = Color.parseColor("#DC2626")
+        }
+        val numInBoldRightPaint = Paint(numInRightPaint).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val numOutBoldRightPaint = Paint(numOutRightPaint).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+
+        val xLeft = MARGIN
+        val xNoEnd = MARGIN + 26f
+        val xProdEnd = MARGIN + 256f
+        val xOpenEnd = MARGIN + 309f
+        val xInEnd = MARGIN + 362f
+        val xOutEnd = MARGIN + 415f
+        val xNetEnd = MARGIN + 468f
+        val xRight = pageW - MARGIN
+
+        var y = MARGIN
+
+        if (pageIndex == 0) {
+            canvas.drawText(store.storeName.ifBlank { "KasirKu Store" }.uppercase(), xLeft, y + 13f, primaryPaint)
+            canvas.drawText("A4 (210 x 297 mm)", xRight, y + 12f, metaRightPaint)
+            y += 19f
+
+            val subLine = listOfNotNull(
+                store.address.takeIf { it.isNotBlank() },
+                store.phone.takeIf { it.isNotBlank() }?.let { "Telp: $it" }
+            ).joinToString(" • ")
+            if (subLine.isNotBlank()) {
+                canvas.drawText(ellipsize(subLine, metaPaint, contentW), xLeft, y + 8f, metaPaint)
+                y += 13f
+            }
+
+            y += 3f
+            canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
+            y += 16f
+
+            canvas.drawText("REKAP RINGKAS MUTASI STOK PER PRODUK", xLeft, y, titlePaint)
+            canvas.drawText("Periode: ${summary.periodLabel}", xRight, y, metaRightPaint)
+            y += 12f
+            canvas.drawText("Filter Produk: ${summary.productFilterName}", xLeft, y, metaPaint)
+            canvas.drawText("Dicetak: ${formatDateTime(summary.generatedAtMillis)}", xRight, y, metaRightPaint)
+            y += 14f
+
+            val gap = 8f
+            val boxW = (contentW - gap * 3f) / 4f
+            val boxH = 44f
+            val cards = listOf(
+                Triple("SALDO AWAL TOTAL", "${summary.openingStock} unit", balValPaint),
+                Triple("STOK MASUK (+)", "+${summary.totalIn} unit", inValPaint),
+                Triple("STOK KELUAR (-)", "-${summary.totalOut} unit", outValPaint),
+                Triple("SALDO AKHIR TOTAL", "${summary.totalCurrentStock} unit", balValPaint)
+            )
+            cards.forEachIndexed { idx, (lbl, v, paint) ->
+                val x = xLeft + idx * (boxW + gap)
+                val rect = RectF(x, y, x + boxW, y + boxH)
+                canvas.drawRoundRect(rect, 5f, 5f, cardBgPaint)
+                canvas.drawRoundRect(rect, 5f, 5f, cardBorderPaint)
+                canvas.drawText(lbl, x + 8f, y + 14f, cardLabelPaint)
+                canvas.drawText(ellipsize(v, paint, boxW - 16f), x + 8f, y + 32f, paint)
+            }
+            y += boxH + 14f
+        } else {
+            canvas.drawText(
+                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Rekap Mutasi Stok (${summary.periodLabel})",
+                xLeft,
+                y + 10f,
+                metaPaint
+            )
+            canvas.drawText("Produk: ${summary.productFilterName}", xRight, y + 10f, metaRightPaint)
+            y += 18f
+        }
+
+        val tableTopY = y
+        canvas.drawRect(xLeft, y, xRight, y + TABLE_HEADER_H, headerBgPaint)
+
+        val hTextY = y + 15.5f
+        canvas.drawText("No", xLeft + 5f, hTextY, headerTextPaint)
+        canvas.drawText("Nama Produk / Satuan", xNoEnd + 5f, hTextY, headerTextPaint)
+        canvas.drawText("Awal", xOpenEnd - 5f, hTextY, headerRightPaint)
+        canvas.drawText("Masuk", xInEnd - 5f, hTextY, headerRightPaint)
+        canvas.drawText("Keluar", xOutEnd - 5f, hTextY, headerRightPaint)
+        canvas.drawText("Net", xNetEnd - 5f, hTextY, headerRightPaint)
+        canvas.drawText("Akhir", xRight - 5f, hTextY, headerRightPaint)
+        y += TABLE_HEADER_H
+
+        if (pageRows.isEmpty()) {
+            val emptyH = 34f
+            canvas.drawText(
+                "Belum ada data produk atau mutasi stok pada periode ${summary.periodLabel}.",
+                xNoEnd + 5f,
+                y + 20f,
+                metaPaint
+            )
+            y += emptyH
+            canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+        } else {
+            pageRows.forEachIndexed { idx, ps ->
+                if (idx % 2 == 1) {
+                    canvas.drawRect(xLeft, y, xRight, y + SUMMARY_ROW_H, zebraBgPaint)
+                }
+                val mainY = y + 10.5f
+                val subY = y + 18.5f
+                val netStr = if (ps.netDelta > 0L) "+${ps.netDelta}" else "${ps.netDelta}"
+
+                canvas.drawText("${startIndex + idx}", xLeft + 5f, mainY + 2f, cellPaint)
+                canvas.drawText(
+                    ellipsize(ps.productName, cellBoldPaint, (xProdEnd - xNoEnd) - 10f),
+                    xNoEnd + 5f,
+                    mainY,
+                    cellBoldPaint
+                )
+                canvas.drawText(
+                    ellipsize("Satuan: ${ps.unit} • ${ps.movementCount} mutasi", cellSubPaint, (xProdEnd - xNoEnd) - 10f),
+                    xNoEnd + 5f,
+                    subY,
+                    cellSubPaint
+                )
+                canvas.drawText("${ps.openingStock}", xOpenEnd - 5f, mainY + 2f, numRightPaint)
+                canvas.drawText(
+                    if (ps.totalIn > 0L) "+${ps.totalIn}" else "0",
+                    xInEnd - 5f,
+                    mainY + 2f,
+                    if (ps.totalIn > 0L) numInRightPaint else numRightPaint
+                )
+                canvas.drawText(
+                    if (ps.totalOut > 0L) "-${ps.totalOut}" else "0",
+                    xOutEnd - 5f,
+                    mainY + 2f,
+                    if (ps.totalOut > 0L) numOutRightPaint else numRightPaint
+                )
+                canvas.drawText(
+                    netStr,
+                    xNetEnd - 5f,
+                    mainY + 2f,
+                    when {
+                        ps.netDelta > 0L -> numInRightPaint
+                        ps.netDelta < 0L -> numOutRightPaint
+                        else -> numRightPaint
+                    }
+                )
+                canvas.drawText("${ps.closingStock}", xRight - 5f, mainY + 2f, numBoldRightPaint)
+
+                y += SUMMARY_ROW_H
+                canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+            }
+        }
+
+        if (pageIndex == totalPages - 1) {
+            val totH = 24f
+            val totalNetStr = if (summary.netChange > 0L) "+${summary.netChange}" else "${summary.netChange}"
+            canvas.drawRect(xLeft, y, xRight, y + totH, totalRowBgPaint)
+            canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
+            val tTextY = y + 15f
+            canvas.drawText("TOTAL KESELURUHAN (${summary.productSummaries.size} PRODUK)", xNoEnd + 5f, tTextY, cellBoldPaint)
+            canvas.drawText("${summary.openingStock}", xOpenEnd - 5f, tTextY, numBoldRightPaint)
+            canvas.drawText("+${summary.totalIn}", xInEnd - 5f, tTextY, numInBoldRightPaint)
+            canvas.drawText("-${summary.totalOut}", xOutEnd - 5f, tTextY, numOutBoldRightPaint)
+            canvas.drawText(
+                totalNetStr,
+                xNetEnd - 5f,
+                tTextY,
+                when {
+                    summary.netChange > 0L -> numInBoldRightPaint
+                    summary.netChange < 0L -> numOutBoldRightPaint
+                    else -> numBoldRightPaint
+                }
+            )
+            canvas.drawText("${summary.totalCurrentStock}", xRight - 5f, tTextY, numBoldRightPaint)
+            y += totH
+            canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
+            canvas.drawLine(xLeft, y + 2f, xRight, y + 2f, doubleLinePaint)
+        }
+
+        val tableBottomY = y
+        listOf(xLeft, xNoEnd, xProdEnd, xOpenEnd, xInEnd, xOutEnd, xNetEnd, xRight).forEach { colX ->
+            canvas.drawLine(colX, tableTopY, colX, tableBottomY, gridPaint)
+        }
+
+        if (pageIndex == totalPages - 1) {
+            val noteY = (tableBottomY + 20f).coerceAtMost(pageH - 42f)
+            val netPrefix = if (summary.netChange >= 0L) "+${summary.netChange}" else "${summary.netChange}"
+            canvas.drawText(
+                "Selisih Bersih: $netPrefix unit • Jumlah Produk: ${summary.productSummaries.size} • Total Transaksi Mutasi: ${summary.rows.size}",
+                xLeft,
+                noteY,
+                metaPaint
+            )
+        }
+
+        val footerY = pageH - 22f
+        canvas.drawLine(xLeft, footerY - 12f, xRight, footerY - 12f, gridPaint)
+        canvas.drawText("KasirKu • Rekap Ringkas Mutasi Stok", xLeft, footerY, metaPaint)
         canvas.drawText("Halaman ${pageIndex + 1} dari $totalPages", xRight, footerY, metaRightPaint)
     }
 
