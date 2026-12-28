@@ -46,6 +46,7 @@ import com.example.data.model.StoreProfile
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KasirTopBar
 import com.example.ui.components.ReceiptDialog
+import com.example.ui.components.ReportPeriodDateSelector
 import com.example.ui.components.SummaryMetricCard
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.MonoNumberStyle
@@ -84,10 +85,12 @@ fun ReportsScreen(
     var dailyDetailMode by remember { mutableStateOf("SEMUA") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var cashFlowPeriod by remember { mutableStateOf("BULANAN") }
+    var cashFlowDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var selectedCashboxId by remember { mutableStateOf("ALL") }
     var stockMutationPeriod by remember { mutableStateOf("BULANAN") }
+    var stockMutationDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var selectedStockProductId by remember { mutableStateOf("ALL") }
-    var stockMutationViewMode by remember { mutableStateOf("RIWAYAT") }
+    var stockMutationViewMode by remember { mutableStateOf("JURNAL") }
     var showA4Preview by remember { mutableStateOf(false) }
     var showCashFlowA4Preview by remember { mutableStateOf(false) }
     var showStockMutationA4Preview by remember { mutableStateOf(false) }
@@ -106,20 +109,24 @@ fun ReportsScreen(
     val bestSellers = remember(prodTxs, bestSellerPeriod) {
         DailySalesPdfHelper.summarizeBestSellingProducts(prodTxs, bestSellerPeriod)
     }
-    val cashFlowSummary = remember(cashFlows, cashboxes, cashFlowPeriod, selectedCashboxId) {
+    val cashFlowSummary = remember(cashFlows, cashboxes, cashFlowPeriod, cashFlowDateMillis, selectedCashboxId) {
         CashFlowPdfHelper.summarizeCashFlow(
             flows = cashFlows,
             cashboxes = cashboxes,
             period = cashFlowPeriod,
-            cashboxId = selectedCashboxId
+            cashboxId = selectedCashboxId,
+            nowMillis = cashFlowDateMillis,
+            generatedAtMillis = System.currentTimeMillis()
         )
     }
-    val stockMutationSummary = remember(prodTxs, products, stockMutationPeriod, selectedStockProductId) {
+    val stockMutationSummary = remember(prodTxs, products, stockMutationPeriod, stockMutationDateMillis, selectedStockProductId) {
         StockMutationPdfHelper.summarizeStockMutations(
             transactions = prodTxs,
             products = products,
             period = stockMutationPeriod,
-            productId = selectedStockProductId
+            productId = selectedStockProductId,
+            nowMillis = stockMutationDateMillis,
+            generatedAtMillis = System.currentTimeMillis()
         )
     }
 
@@ -825,9 +832,9 @@ fun ReportsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "HARIAN" to "Hari Ini",
-                        "BULANAN" to "Bulan Ini",
-                        "TAHUNAN" to "Tahun Ini",
+                        "HARIAN" to "Harian",
+                        "BULANAN" to "Bulanan",
+                        "TAHUNAN" to "Tahunan",
                         "SEMUA" to "Semua"
                     ).forEach { (key, label) ->
                         FilterChip(
@@ -838,6 +845,14 @@ fun ReportsScreen(
                         )
                     }
                 }
+
+                ReportPeriodDateSelector(
+                    period = cashFlowPeriod,
+                    selectedMillis = cashFlowDateMillis,
+                    onSelectedMillisChange = { cashFlowDateMillis = it },
+                    subtitle = "${cashFlowSummary.rows.size} mutasi kas",
+                    testTagPrefix = "cashflow_date"
+                )
 
                 // Cashbox filter chips
                 if (cashboxes.isNotEmpty()) {
@@ -1044,9 +1059,9 @@ fun ReportsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "HARIAN" to "Hari Ini",
-                        "BULANAN" to "Bulan Ini",
-                        "TAHUNAN" to "Tahun Ini",
+                        "HARIAN" to "Harian",
+                        "BULANAN" to "Bulanan",
+                        "TAHUNAN" to "Tahunan",
                         "SEMUA" to "Semua"
                     ).forEach { (key, label) ->
                         FilterChip(
@@ -1057,6 +1072,14 @@ fun ReportsScreen(
                         )
                     }
                 }
+
+                ReportPeriodDateSelector(
+                    period = stockMutationPeriod,
+                    selectedMillis = stockMutationDateMillis,
+                    onSelectedMillisChange = { stockMutationDateMillis = it },
+                    subtitle = "${stockMutationSummary.rows.size} mutasi • ${stockMutationSummary.productJournals.size} barang",
+                    testTagPrefix = "stock_mutation_date"
+                )
 
                 // Product filter chips
                 if (products.isNotEmpty()) {
@@ -1133,27 +1156,27 @@ fun ReportsScreen(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMetricCard(
-                        label = "Stok Awal Periode",
+                        label = "Saldo Awal Periode",
                         value = "${stockMutationSummary.openingStock} unit",
                         accentColor = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricCard(
-                        label = "Stok Saat Ini",
+                        label = "Saldo Akhir Periode",
                         value = "${stockMutationSummary.totalCurrentStock} unit",
                         accentColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                // View mode chips: Riwayat Mutasi vs Rekap Per Produk
+                // View mode chips: Jurnal Per Barang vs Rekap Ringkas
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "RIWAYAT" to "Riwayat Mutasi (${stockMutationSummary.rows.size})",
-                        "REKAP_PRODUK" to "Rekap Per Produk (${stockMutationSummary.productSummaries.size})"
+                        "JURNAL" to "Jurnal Per Barang (${stockMutationSummary.productJournals.size})",
+                        "REKAP_PRODUK" to "Rekap Ringkas (${stockMutationSummary.productSummaries.size})"
                     ).forEach { (modeKey, modeLabel) ->
                         FilterChip(
                             selected = stockMutationViewMode == modeKey,
@@ -1204,7 +1227,7 @@ fun ReportsScreen(
                                             color = MaterialTheme.colorScheme.primaryContainer
                                         ) {
                                             Text(
-                                                text = "Akhir: ${ps.currentStock} ${ps.unit}",
+                                                text = "Akhir: ${ps.closingStock} ${ps.unit}",
                                                 style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1238,88 +1261,171 @@ fun ReportsScreen(
                             }
                         }
                     }
-                } else if (stockMutationSummary.rows.isEmpty()) {
+                } else if (stockMutationSummary.productJournals.isEmpty()) {
                     EmptyStateCard(
                         icon = Icons.Filled.Inventory,
                         title = "Belum Ada Mutasi Stok",
-                        description = "Belum ada transaksi penjualan, pembelian, atau retur pada periode ${stockMutationSummary.periodLabel}."
+                        description = "Belum ada data stok atau transaksi pada periode ${stockMutationSummary.periodLabel}."
                     )
                 } else {
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                            Row(
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Tanggal", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
-                                Text("Produk & Nota", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
-                                Text("Masuk", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
-                                Text("Keluar", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
-                                Text("Saldo", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(78.dp))
-                            }
-
-                            stockMutationSummary.rows.forEachIndexed { idx, row ->
-                                val bgColor = if (idx % 2 == 1) {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
+                    Text(
+                        text = "Jurnal Mutasi Stok Per Barang",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    stockMutationSummary.productJournals.forEachIndexed { jIdx, journal ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stock_journal_card_${jIdx + 1}")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Product Header Banner
                                 Row(
                                     modifier = Modifier
-                                        .background(bgColor)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.width(86.dp)) {
-                                        Text(formatDateOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall)
-                                        Text(formatTimeOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = journal.productName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Satuan: ${journal.unit} • ${journal.rows.size} mutasi",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        )
                                     }
-                                    Column(modifier = Modifier.width(185.dp).padding(end = 8.dp)) {
-                                        Text(row.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${row.typeLabel} • ${row.invoiceNumber}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface
+                                    ) {
+                                        Text(
+                                            text = "${journal.openingStock} → ${journal.closingStock}",
+                                            style = MaterialTheme.typography.labelMedium.merge(MonoNumberStyle),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
-                                    Text(
-                                        text = if (row.qtyIn > 0L) "+${row.qtyIn}" else "-",
-                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
-                                        color = if (row.qtyIn > 0L) ProfitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier.width(72.dp)
-                                    )
-                                    Text(
-                                        text = if (row.qtyOut > 0L) "-${row.qtyOut}" else "-",
-                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
-                                        color = if (row.qtyOut > 0L) LossRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier.width(72.dp)
-                                    )
-                                    Text(
-                                        text = "${row.runningStock}",
-                                        style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier.width(78.dp)
-                                    )
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            }
 
-                            Row(
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("TOTAL", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
-                                Text("Mutasi & Stok Saat Ini", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
-                                Text("+${stockMutationSummary.totalIn}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = ProfitGreen, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
-                                Text("-${stockMutationSummary.totalOut}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = LossRed, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(72.dp))
-                                Text("${stockMutationSummary.totalCurrentStock}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(78.dp))
+                                // Scrollable Journal Ledger Table
+                                Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                                    Row(
+                                        modifier = Modifier
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Tanggal", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                        Text("Keterangan / No Nota", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
+                                        Text("Masuk", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("Keluar", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("Saldo", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
+                                    }
+
+                                    // Saldo Awal Row
+                                    Row(
+                                        modifier = Modifier
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Awal", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                        Text("Saldo Awal (${journal.unit})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(185.dp))
+                                        Text("-", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("-", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("${journal.openingStock}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    if (journal.rows.isEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Tidak ada mutasi barang pada periode ${stockMutationSummary.periodLabel}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(483.dp)
+                                            )
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    } else {
+                                        journal.rows.forEachIndexed { idx, row ->
+                                            val bgColor = if (idx % 2 == 1) {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .background(bgColor)
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.width(86.dp)) {
+                                                    Text(formatDateOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall)
+                                                    Text(formatTimeOnly(row.epochMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Column(modifier = Modifier.width(185.dp).padding(end = 8.dp)) {
+                                                    Text("${row.typeLabel} • ${row.invoiceNumber}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text("Kontak: ${row.contactName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                Text(
+                                                    text = if (row.qtyIn > 0L) "+${row.qtyIn}" else "-",
+                                                    style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                                    color = if (row.qtyIn > 0L) ProfitGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.width(68.dp)
+                                                )
+                                                Text(
+                                                    text = if (row.qtyOut > 0L) "-${row.qtyOut}" else "-",
+                                                    style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                                    color = if (row.qtyOut > 0L) LossRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.width(68.dp)
+                                                )
+                                                Text(
+                                                    text = "${row.runningStock}",
+                                                    style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.width(76.dp)
+                                                )
+                                            }
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                        }
+                                    }
+
+                                    // Saldo Akhir Row
+                                    Row(
+                                        modifier = Modifier
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f))
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Akhir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(86.dp))
+                                        Text("Saldo Akhir (${journal.unit})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(185.dp))
+                                        Text("+${journal.totalIn}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = ProfitGreen, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("-${journal.totalOut}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = LossRed, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+                                        Text("${journal.closingStock}", style = MaterialTheme.typography.bodySmall.merge(MonoNumberStyle), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
+                                    }
+                                }
                             }
                         }
                     }

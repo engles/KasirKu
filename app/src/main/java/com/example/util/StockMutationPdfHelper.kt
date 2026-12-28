@@ -58,7 +58,20 @@ data class ProductStockMutationSummary(
     val totalOut: Long,
     val netDelta: Long,
     val currentStock: Long,
-    val movementCount: Int
+    val movementCount: Int,
+    val closingStock: Long = currentStock
+)
+
+data class ProductStockJournal(
+    val productId: String,
+    val productName: String,
+    val unit: String,
+    val openingStock: Long,
+    val totalIn: Long,
+    val totalOut: Long,
+    val netDelta: Long,
+    val closingStock: Long,
+    val rows: List<StockMutationRow>
 )
 
 data class StockMutationReportSummary(
@@ -73,15 +86,36 @@ data class StockMutationReportSummary(
     val netChange: Long,
     val totalCurrentStock: Long,
     val rows: List<StockMutationRow>,
-    val productSummaries: List<ProductStockMutationSummary>
+    val productSummaries: List<ProductStockMutationSummary>,
+    val productJournals: List<ProductStockJournal> = emptyList(),
+    val selectedMillis: Long = generatedAtMillis
 )
 
 object StockMutationPdfHelper {
     const val A4_WIDTH_PT = 595
     const val A4_HEIGHT_PT = 842
     private const val MARGIN = 36f
-    private const val FIRST_PAGE_ROWS = 16
-    private const val NEXT_PAGE_ROWS = 28
+    private const val TABLE_HEADER_H = 24f
+    private const val FIRST_PAGE_TABLE_TOP = 195f
+    private const val NEXT_PAGE_TABLE_TOP = 54f
+    private const val PAGE_BODY_BOTTOM_NORMAL = 790f
+    private const val PAGE_BODY_BOTTOM_LAST_RESERVE = 46f
+
+    private const val JOURNAL_HEADER_H = 19f
+    private const val JOURNAL_OPENING_H = 18f
+    private const val JOURNAL_ROW_H = 21f
+    private const val JOURNAL_EMPTY_H = 18f
+    private const val JOURNAL_CLOSING_H = 19f
+    private const val JOURNAL_GAP_H = 7f
+
+    internal sealed class JournalPdfLine(val height: Float) {
+        data class ProductHeader(val journal: ProductStockJournal) : JournalPdfLine(JOURNAL_HEADER_H)
+        data class OpeningRow(val journal: ProductStockJournal) : JournalPdfLine(JOURNAL_OPENING_H)
+        data class MutationRow(val row: StockMutationRow) : JournalPdfLine(JOURNAL_ROW_H)
+        data class EmptyMutationRow(val periodLabel: String) : JournalPdfLine(JOURNAL_EMPTY_H)
+        data class ClosingRow(val journal: ProductStockJournal) : JournalPdfLine(JOURNAL_CLOSING_H)
+        data object ProductGap : JournalPdfLine(JOURNAL_GAP_H)
+    }
 
     fun txTypeLabel(tx: ProductTransaction): String = when (tx.txType) {
         "PENJUALAN" -> "Penjualan"
@@ -96,11 +130,13 @@ object StockMutationPdfHelper {
         products: List<Product>,
         period: String = "BULANAN",
         productId: String = "ALL",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        generatedAtMillis: Long = nowMillis
     ): StockMutationReportSummary {
-        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val curYear = nowCal.get(Calendar.YEAR)
-        val curMonth = nowCal.get(Calendar.MONTH)
+        val targetCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val targetYear = targetCal.get(Calendar.YEAR)
+        val targetMonth = targetCal.get(Calendar.MONTH)
+        val periodEnd = endOfPeriodMillis(period, nowMillis)
 
         val productById = products.associateBy { it.id }
         val selectedProduct = if (productId == "ALL") null else productById[productId]
@@ -108,17 +144,17 @@ object StockMutationPdfHelper {
 
         val periodLabel = when (period) {
             "HARIAN" -> "Harian (${formatDateOnly(nowMillis)})"
-            "BULANAN" -> "Bulanan (${SimpleDateFormat("MMMM yyyy", Locale.forLanguageTag("id-ID")).format(Date(nowMillis))})"
-            "TAHUNAN" -> "Tahunan ($curYear)"
+            "BULANAN" -> "Bulanan (${formatMonthYear(nowMillis)})"
+            "TAHUNAN" -> "Tahunan ($targetYear)"
             else -> "Semua Periode"
         }
 
         val matchingTxs = transactions
             .filter { tx ->
                 when (period) {
-                    "HARIAN" -> isSameDay(tx.epochMillis, nowCal)
-                    "BULANAN" -> isSameMonth(tx.epochMillis, curYear, curMonth)
-                    "TAHUNAN" -> isSameYear(tx.epochMillis, curYear)
+                    "HARIAN" -> isSameDay(tx.epochMillis, targetCal)
+                    "BULANAN" -> isSameMonth(tx.epochMillis, targetYear, targetMonth)
+                    "TAHUNAN" -> isSameYear(tx.epochMillis, targetYear)
                     else -> true
                 }
             }
@@ -137,6 +173,7 @@ object StockMutationPdfHelper {
 
         val rawLines = mutableListOf<RawLine>()
         val netPeriodDeltaByKey = mutableMapOf<String, Long>()
+        val netAfterDeltaByKey = mutableMapOf<String, Long>()
         val inByKey = mutableMapOf<String, Long>()
         val outByKey = mutableMapOf<String, Long>()
         val countByKey = mutableMapOf<String, Int>()
@@ -144,6 +181,23 @@ object StockMutationPdfHelper {
 
         products.forEach { p ->
             metaByKey[p.id] = Triple(p.id, p.name, p.unit.ifBlank { "Pcs" })
+        }
+
+        // Compute deltas after selected period end so historical dates show accurate opening/closing stock
+        if (periodEnd != null) {
+            transactions.forEach { tx ->
+                if (tx.epochMillis <= periodEnd) return@forEach
+                tx.items.forEach { line ->
+                    if (productId != "ALL" && line.productId != productId) return@forEach
+                    val lineKey = line.productId.ifBlank { line.productName.trim().lowercase(Locale.getDefault()) }
+                    val prod = productById[line.productId]
+                    val prodName = prod?.name ?: line.productName
+                    val unit = prod?.unit?.ifBlank { "Pcs" } ?: "Pcs"
+                    metaByKey.putIfAbsent(lineKey, Triple(line.productId, prodName, unit))
+                    val delta = SalesReturnHelper.stockDeltaForLine(tx, line.quantity)
+                    netAfterDeltaByKey[lineKey] = (netAfterDeltaByKey[lineKey] ?: 0L) + delta
+                }
+            }
         }
 
         matchingTxs.forEach { tx ->
@@ -179,20 +233,23 @@ object StockMutationPdfHelper {
             }
         }
 
-        val currentStockByKey = mutableMapOf<String, Long>()
+        val closingStockByKey = mutableMapOf<String, Long>()
         val openingStockByKey = mutableMapOf<String, Long>()
         metaByKey.forEach { (key, triple) ->
-            val curr = productById[triple.first]?.stock ?: 0L
-            val net = netPeriodDeltaByKey[key] ?: 0L
-            currentStockByKey[key] = curr
-            openingStockByKey[key] = (curr - net).coerceAtLeast(0L)
+            val live = productById[triple.first]?.stock ?: 0L
+            val netAfter = netAfterDeltaByKey[key] ?: 0L
+            val closing = (live - netAfter).coerceAtLeast(0L)
+            val netPeriod = netPeriodDeltaByKey[key] ?: 0L
+            closingStockByKey[key] = closing
+            openingStockByKey[key] = (closing - netPeriod).coerceAtLeast(0L)
         }
 
         val runningByKey = openingStockByKey.toMutableMap()
+        val rowsByKey = mutableMapOf<String, MutableList<StockMutationRow>>()
         val rows = rawLines.mapIndexed { idx, raw ->
             val nextRunning = (runningByKey[raw.key] ?: 0L) + raw.delta
             runningByKey[raw.key] = nextRunning
-            StockMutationRow(
+            val row = StockMutationRow(
                 index = idx + 1,
                 epochMillis = raw.tx.epochMillis,
                 invoiceNumber = raw.tx.invoiceNumber.ifBlank { raw.tx.txType },
@@ -208,6 +265,8 @@ object StockMutationPdfHelper {
                 contactName = raw.tx.contactName.ifBlank { "Umum" },
                 operatorName = raw.tx.operatorName.ifBlank { "Owner" }
             )
+            rowsByKey.getOrPut(raw.key) { mutableListOf() }.add(row)
+            row
         }
 
         val productSummaries = metaByKey.entries
@@ -215,64 +274,154 @@ object StockMutationPdfHelper {
                 val totalIn = inByKey[key] ?: 0L
                 val totalOut = outByKey[key] ?: 0L
                 val movCount = countByKey[key] ?: 0
-                val curr = currentStockByKey[key] ?: 0L
+                val closing = closingStockByKey[key] ?: 0L
+                val opening = openingStockByKey[key] ?: 0L
                 if (productId != "ALL" && triple.first != productId) return@mapNotNull null
-                if (productId == "ALL" && movCount == 0 && curr == 0L) return@mapNotNull null
+                if (productId == "ALL" && movCount == 0 && opening == 0L && closing == 0L) return@mapNotNull null
                 ProductStockMutationSummary(
                     productId = triple.first,
                     productName = triple.second,
                     unit = triple.third,
-                    openingStock = openingStockByKey[key] ?: 0L,
+                    openingStock = opening,
                     totalIn = totalIn,
                     totalOut = totalOut,
                     netDelta = netPeriodDeltaByKey[key] ?: 0L,
-                    currentStock = curr,
-                    movementCount = movCount
+                    currentStock = closing,
+                    movementCount = movCount,
+                    closingStock = closing
                 )
             }
             .sortedWith(
                 compareByDescending<ProductStockMutationSummary> { it.totalIn + it.totalOut }
-                    .thenByDescending { it.currentStock }
+                    .thenByDescending { it.closingStock }
                     .thenBy { it.productName.lowercase(Locale.getDefault()) }
             )
+
+        val productJournals = productSummaries.map { ps ->
+            val key = ps.productId.ifBlank { ps.productName.trim().lowercase(Locale.getDefault()) }
+            val journalRows = rowsByKey[key].orEmpty().mapIndexed { idx, row ->
+                row.copy(index = idx + 1)
+            }
+            ProductStockJournal(
+                productId = ps.productId,
+                productName = ps.productName,
+                unit = ps.unit,
+                openingStock = ps.openingStock,
+                totalIn = ps.totalIn,
+                totalOut = ps.totalOut,
+                netDelta = ps.netDelta,
+                closingStock = ps.closingStock,
+                rows = journalRows
+            )
+        }
 
         val totalIn = rows.sumOf { it.qtyIn }
         val totalOut = rows.sumOf { it.qtyOut }
         val netChange = totalIn - totalOut
-        val totalCurrentStock = if (selectedProduct != null) {
+        val totalAfterDelta = netAfterDeltaByKey.values.sum()
+        val liveTotalStock = if (selectedProduct != null) {
             selectedProduct.stock
         } else {
             products.sumOf { it.stock }
         }
-        val openingStock = (totalCurrentStock - netChange).coerceAtLeast(0L)
+        val totalClosingStock = (liveTotalStock - totalAfterDelta).coerceAtLeast(0L)
+        val openingStock = (totalClosingStock - netChange).coerceAtLeast(0L)
 
         return StockMutationReportSummary(
             period = period,
             periodLabel = periodLabel,
             productFilterId = productId,
             productFilterName = filterName,
-            generatedAtMillis = nowMillis,
+            generatedAtMillis = generatedAtMillis,
             openingStock = openingStock,
             totalIn = totalIn,
             totalOut = totalOut,
             netChange = netChange,
-            totalCurrentStock = totalCurrentStock,
+            totalCurrentStock = totalClosingStock,
             rows = rows,
-            productSummaries = productSummaries
+            productSummaries = productSummaries,
+            productJournals = productJournals,
+            selectedMillis = nowMillis
         )
     }
 
-    internal fun paginateMutationRows(rows: List<StockMutationRow>): List<List<StockMutationRow>> {
-        if (rows.isEmpty()) return listOf(emptyList())
-        val pages = mutableListOf<List<StockMutationRow>>()
-        pages.add(rows.take(FIRST_PAGE_ROWS))
-        var offset = FIRST_PAGE_ROWS
-        while (offset < rows.size) {
-            val end = (offset + NEXT_PAGE_ROWS).coerceAtMost(rows.size)
-            pages.add(rows.subList(offset, end))
-            offset = end
+    internal fun buildJournalPdfLines(summary: StockMutationReportSummary): List<JournalPdfLine> {
+        val journals = summary.productJournals
+        if (journals.isEmpty()) return emptyList()
+
+        val lines = mutableListOf<JournalPdfLine>()
+        journals.forEachIndexed { idx, journal ->
+            if (idx > 0) {
+                lines.add(JournalPdfLine.ProductGap)
+            }
+            lines.add(JournalPdfLine.ProductHeader(journal))
+            lines.add(JournalPdfLine.OpeningRow(journal))
+            if (journal.rows.isEmpty()) {
+                lines.add(JournalPdfLine.EmptyMutationRow(summary.periodLabel))
+            } else {
+                journal.rows.forEach { row ->
+                    lines.add(JournalPdfLine.MutationRow(row))
+                }
+            }
+            lines.add(JournalPdfLine.ClosingRow(journal))
         }
-        return pages
+        return lines
+    }
+
+    internal fun paginateJournalLines(lines: List<JournalPdfLine>): List<List<JournalPdfLine>> {
+        if (lines.isEmpty()) return listOf(emptyList())
+
+        val pages = mutableListOf<List<JournalPdfLine>>()
+        var current = mutableListOf<JournalPdfLine>()
+        var y = FIRST_PAGE_TABLE_TOP + TABLE_HEADER_H
+        var isFirstPage = true
+
+        fun flushPage() {
+            while (current.isNotEmpty() && current.last() is JournalPdfLine.ProductGap) {
+                current.removeAt(current.lastIndex)
+            }
+            if (current.isNotEmpty()) {
+                pages.add(current)
+            }
+            current = mutableListOf()
+            isFirstPage = false
+            y = NEXT_PAGE_TABLE_TOP + TABLE_HEADER_H
+        }
+
+        lines.forEachIndexed { idx, line ->
+            if (current.isEmpty() && line is JournalPdfLine.ProductGap) return@forEachIndexed
+
+            val maxBottom = if (idx == lines.lastIndex) {
+                PAGE_BODY_BOTTOM_NORMAL - PAGE_BODY_BOTTOM_LAST_RESERVE
+            } else {
+                PAGE_BODY_BOTTOM_NORMAL
+            }
+
+            // Avoid orphaning a ProductHeader without its Saldo Awal row
+            val requiredHeight = if (line is JournalPdfLine.ProductHeader && idx + 1 < lines.size) {
+                line.height + lines[idx + 1].height
+            } else {
+                line.height
+            }
+
+            if (current.isNotEmpty() && y + requiredHeight > maxBottom) {
+                flushPage()
+                if (line is JournalPdfLine.ProductGap) return@forEachIndexed
+            }
+
+            current.add(line)
+            y += line.height
+        }
+
+        if (current.isNotEmpty()) {
+            flushPage()
+        }
+
+        // Check if the grand total footer fits cleanly on the last page
+        if (pages.isNotEmpty() && pages.size == 1 && isFirstPage) {
+            return pages
+        }
+        return if (pages.isEmpty()) listOf(emptyList()) else pages
     }
 
     fun renderStockMutationA4PreviewBitmaps(
@@ -280,12 +429,12 @@ object StockMutationPdfHelper {
         store: StoreProfile,
         scale: Float = 1.5f
     ): List<Bitmap> {
-        val pages = paginateMutationRows(summary.rows)
+        val pages = paginateJournalLines(buildJournalPdfLines(summary))
         val totalPages = pages.size
         val bmpW = (A4_WIDTH_PT * scale).roundToInt()
         val bmpH = (A4_HEIGHT_PT * scale).roundToInt()
 
-        return pages.mapIndexed { idx, pageRows ->
+        return pages.mapIndexed { idx, pageLines ->
             val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
@@ -293,7 +442,7 @@ object StockMutationPdfHelper {
                 canvas = canvas,
                 pageIndex = idx,
                 totalPages = totalPages,
-                pageRows = pageRows,
+                pageLines = pageLines,
                 summary = summary,
                 store = store
             )
@@ -307,8 +456,8 @@ object StockMutationPdfHelper {
         store: StoreProfile
     ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.generatedAtMillis))
-        val outFile = File(dir, "laporan_mutasi_stok_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
+        val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
+        val outFile = File(dir, "jurnal_mutasi_stok_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
 
         val pdfDocument = PdfDocument()
         try {
@@ -327,9 +476,9 @@ object StockMutationPdfHelper {
         summary: StockMutationReportSummary,
         store: StoreProfile
     ) {
-        val pages = paginateMutationRows(summary.rows)
+        val pages = paginateJournalLines(buildJournalPdfLines(summary))
         val totalPages = pages.size
-        pages.forEachIndexed { idx, pageRows ->
+        pages.forEachIndexed { idx, pageLines ->
             val pageInfo = PdfDocument.PageInfo.Builder(
                 A4_WIDTH_PT,
                 A4_HEIGHT_PT,
@@ -340,7 +489,7 @@ object StockMutationPdfHelper {
                 canvas = page.canvas,
                 pageIndex = idx,
                 totalPages = totalPages,
-                pageRows = pageRows,
+                pageLines = pageLines,
                 summary = summary,
                 store = store
             )
@@ -359,10 +508,10 @@ object StockMutationPdfHelper {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Laporan Mutasi Stok - ${summary.periodLabel}")
+                putExtra(Intent.EXTRA_SUBJECT, "Jurnal Mutasi Stok - ${summary.periodLabel}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(sendIntent, "Bagikan Laporan Mutasi Stok PDF A4").apply {
+            val chooser = Intent.createChooser(sendIntent, "Bagikan Jurnal Mutasi Stok PDF A4").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -385,7 +534,7 @@ object StockMutationPdfHelper {
             val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                 ?: return Result.failure(IllegalStateException("Layanan Print Android tidak tersedia."))
 
-            val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.generatedAtMillis))
+            val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
             val jobName = "KasirKu_Mutasi_Stok_${summary.period}_$dateLabel"
 
             val adapter = object : PrintDocumentAdapter() {
@@ -400,7 +549,7 @@ object StockMutationPdfHelper {
                         callback.onLayoutCancelled()
                         return
                     }
-                    val pageCount = paginateMutationRows(summary.rows).size
+                    val pageCount = paginateJournalLines(buildJournalPdfLines(summary)).size
                     val info = PrintDocumentInfo.Builder("$jobName.pdf")
                         .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                         .setPageCount(pageCount)
@@ -462,23 +611,28 @@ object StockMutationPdfHelper {
             appendLine("Stok Keluar,${summary.totalOut}")
             appendLine("Stok Akhir,${summary.totalCurrentStock}")
             appendLine()
-            appendLine("RIWAYAT MUTASI STOK")
-            appendLine("No,Tanggal,No Nota,Jenis Transaksi,Nama Produk,Satuan,Masuk,Keluar,Saldo Stok Produk,Kontak")
-            summary.rows.forEach { row ->
-                val escProd = row.productName.replace("\"", "\"\"")
-                val escContact = row.contactName.replace("\"", "\"\"")
-                val escInv = row.invoiceNumber.replace("\"", "\"\"")
-                appendLine(
-                    "${row.index},${dateFmt.format(Date(row.epochMillis))},\"$escInv\",\"${row.typeLabel}\",\"$escProd\",\"${row.unit}\",${row.qtyIn},${row.qtyOut},${row.runningStock},\"$escContact\""
-                )
+            appendLine("JURNAL MUTASI STOK PER BARANG")
+            summary.productJournals.forEach { journal ->
+                val escProd = journal.productName.replace("\"", "\"\"")
+                appendLine("Produk,\"$escProd\",\"${journal.unit}\"")
+                appendLine("No,Tanggal,No Nota,Jenis Transaksi,Masuk,Keluar,Saldo Stok,Kontak")
+                appendLine("-,Awal,,\"Saldo Awal\",,,${journal.openingStock},")
+                journal.rows.forEach { row ->
+                    val escContact = row.contactName.replace("\"", "\"\"")
+                    val escInv = row.invoiceNumber.replace("\"", "\"\"")
+                    appendLine(
+                        "${row.index},${dateFmt.format(Date(row.epochMillis))},\"$escInv\",\"${row.typeLabel}\",${row.qtyIn},${row.qtyOut},${row.runningStock},\"$escContact\""
+                    )
+                }
+                appendLine("-,Akhir,,\"Saldo Akhir\",${journal.totalIn},${journal.totalOut},${journal.closingStock},")
+                appendLine()
             }
-            appendLine()
             appendLine("REKAP PER PRODUK")
             appendLine("Nama Produk,Satuan,Stok Awal,Masuk,Keluar,Net,Stok Akhir,Jumlah Transaksi")
             summary.productSummaries.forEach { ps ->
                 val escProd = ps.productName.replace("\"", "\"\"")
                 appendLine(
-                    "\"$escProd\",\"${ps.unit}\",${ps.openingStock},${ps.totalIn},${ps.totalOut},${ps.netDelta},${ps.currentStock},${ps.movementCount}"
+                    "\"$escProd\",\"${ps.unit}\",${ps.openingStock},${ps.totalIn},${ps.totalOut},${ps.netDelta},${ps.closingStock},${ps.movementCount}"
                 )
             }
         }
@@ -494,7 +648,7 @@ object StockMutationPdfHelper {
         canvas: Canvas,
         pageIndex: Int,
         totalPages: Int,
-        pageRows: List<StockMutationRow>,
+        pageLines: List<JournalPdfLine>,
         summary: StockMutationReportSummary,
         store: StoreProfile
     ) {
@@ -554,9 +708,18 @@ object StockMutationPdfHelper {
         val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0B4F3F")
         }
+        val productHeaderBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DCEAE3")
+        }
+        val openingRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EFF6F3")
+        }
+        val closingRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E3EFE9")
+        }
         val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 8.5f
+            textSize = 8.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val headerRightPaint = Paint(headerTextPaint).apply {
@@ -566,7 +729,7 @@ object StockMutationPdfHelper {
             color = Color.parseColor("#F9FBFA")
         }
         val totalRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E6F2ED")
+            color = Color.parseColor("#D5E7DF")
         }
         val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#C7D3CC")
@@ -574,26 +737,37 @@ object StockMutationPdfHelper {
         }
         val doubleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0B4F3F")
-            strokeWidth = 1.4f
+            strokeWidth = 1.3f
         }
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 8.4f
+            textSize = 7.9f
         }
         val cellBoldPaint = Paint(cellPaint).apply {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
+        val productTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B4F3F")
+            textSize = 8.6f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val productMetaRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#355046")
+            textSize = 7.6f
+            textAlign = Paint.Align.RIGHT
+        }
         val cellSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#556960")
-            textSize = 7.3f
+            textSize = 6.9f
         }
         val numRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111C18")
-            textSize = 8.4f
+            textSize = 7.9f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.RIGHT
         }
         val numBoldRightPaint = Paint(numRightPaint).apply {
+            color = Color.parseColor("#0B4F3F")
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
         val numInRightPaint = Paint(numRightPaint).apply {
@@ -602,11 +776,17 @@ object StockMutationPdfHelper {
         val numOutRightPaint = Paint(numRightPaint).apply {
             color = Color.parseColor("#DC2626")
         }
+        val numInBoldRightPaint = Paint(numInRightPaint).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val numOutBoldRightPaint = Paint(numOutRightPaint).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
 
         val xLeft = MARGIN
         val xNoEnd = MARGIN + 24f
-        val xDateEnd = MARGIN + 90f
-        val xProdEnd = MARGIN + 336f
+        val xDateEnd = MARGIN + 92f
+        val xDescEnd = MARGIN + 336f
         val xInEnd = MARGIN + 398f
         val xOutEnd = MARGIN + 460f
         val xRight = pageW - MARGIN
@@ -631,7 +811,7 @@ object StockMutationPdfHelper {
             canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
             y += 16f
 
-            canvas.drawText("LAPORAN MUTASI STOK", xLeft, y, titlePaint)
+            canvas.drawText("JURNAL MUTASI STOK PER BARANG", xLeft, y, titlePaint)
             canvas.drawText("Periode: ${summary.periodLabel}", xRight, y, metaRightPaint)
             y += 12f
             canvas.drawText("Filter Produk: ${summary.productFilterName}", xLeft, y, metaPaint)
@@ -642,10 +822,10 @@ object StockMutationPdfHelper {
             val boxW = (contentW - gap * 3f) / 4f
             val boxH = 44f
             val cards = listOf(
-                Triple("STOK AWAL", "${summary.openingStock} unit", balValPaint),
+                Triple("SALDO AWAL TOTAL", "${summary.openingStock} unit", balValPaint),
                 Triple("STOK MASUK (+)", "+${summary.totalIn} unit", inValPaint),
                 Triple("STOK KELUAR (-)", "-${summary.totalOut} unit", outValPaint),
-                Triple("STOK AKHIR", "${summary.totalCurrentStock} unit", balValPaint)
+                Triple("SALDO AKHIR TOTAL", "${summary.totalCurrentStock} unit", balValPaint)
             )
             cards.forEachIndexed { idx, (lbl, v, paint) ->
                 val x = xLeft + idx * (boxW + gap)
@@ -658,7 +838,7 @@ object StockMutationPdfHelper {
             y += boxH + 14f
         } else {
             canvas.drawText(
-                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Laporan Mutasi Stok (${summary.periodLabel})",
+                "${store.storeName.ifBlank { "KasirKu Store" }.uppercase()} — Lanjutan Jurnal Mutasi Stok (${summary.periodLabel})",
                 xLeft,
                 y + 10f,
                 metaPaint
@@ -667,91 +847,183 @@ object StockMutationPdfHelper {
             y += 18f
         }
 
-        val headerH = 24f
         val tableTopY = y
-        canvas.drawRect(xLeft, y, xRight, y + headerH, headerBgPaint)
+        canvas.drawRect(xLeft, y, xRight, y + TABLE_HEADER_H, headerBgPaint)
 
         val hTextY = y + 15.5f
         canvas.drawText("No", xLeft + 5f, hTextY, headerTextPaint)
         canvas.drawText("Tanggal", xNoEnd + 4f, hTextY, headerTextPaint)
-        canvas.drawText("Produk / Transaksi", xDateEnd + 5f, hTextY, headerTextPaint)
+        canvas.drawText("Keterangan / No Nota", xDateEnd + 5f, hTextY, headerTextPaint)
         canvas.drawText("Masuk", xInEnd - 5f, hTextY, headerRightPaint)
         canvas.drawText("Keluar", xOutEnd - 5f, hTextY, headerRightPaint)
         canvas.drawText("Saldo", xRight - 5f, hTextY, headerRightPaint)
-        y += headerH
+        y += TABLE_HEADER_H
 
         val shortDateFmt = SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("id-ID"))
-        val rowH = 24f
 
-        if (pageRows.isEmpty()) {
+        if (pageLines.isEmpty()) {
             val emptyH = 34f
             canvas.drawText(
-                "Belum ada mutasi stok pada periode ${summary.periodLabel}.",
+                "Belum ada data stok atau mutasi pada periode ${summary.periodLabel}.",
                 xDateEnd + 5f,
                 y + 20f,
                 metaPaint
             )
             y += emptyH
             canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+            listOf(xLeft, xNoEnd, xDateEnd, xDescEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
+                canvas.drawLine(colX, tableTopY, colX, y, gridPaint)
+            }
         } else {
-            pageRows.forEachIndexed { idx, row ->
-                if (idx % 2 == 1) {
-                    canvas.drawRect(xLeft, y, xRight, y + rowH, zebraBgPaint)
+            var blockStartY: Float? = null
+            var rowInBlock = 0
+            pageLines.forEach { line ->
+                when (line) {
+                    is JournalPdfLine.ProductGap -> {
+                        if (blockStartY != null) {
+                            listOf(xLeft, xNoEnd, xDateEnd, xDescEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
+                                canvas.drawLine(colX, blockStartY!!, colX, y, gridPaint)
+                            }
+                            blockStartY = null
+                        }
+                        y += line.height
+                    }
+                    is JournalPdfLine.ProductHeader -> {
+                        val j = line.journal
+                        canvas.drawRect(xLeft, y, xRight, y + line.height, productHeaderBgPaint)
+                        canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
+                        canvas.drawText(
+                            ellipsize("${j.productName} (${j.unit})", productTitlePaint, contentW - 110f),
+                            xLeft + 6f,
+                            y + 13f,
+                            productTitlePaint
+                        )
+                        canvas.drawText(
+                            "${j.rows.size} mutasi",
+                            xRight - 6f,
+                            y + 12.5f,
+                            productMetaRightPaint
+                        )
+                        canvas.drawLine(xLeft, y, xLeft, y + line.height, gridPaint)
+                        canvas.drawLine(xRight, y, xRight, y + line.height, gridPaint)
+                        y += line.height
+                        canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+                        blockStartY = y
+                        rowInBlock = 0
+                    }
+                    is JournalPdfLine.OpeningRow -> {
+                        if (blockStartY == null) blockStartY = y
+                        val j = line.journal
+                        canvas.drawRect(xLeft, y, xRight, y + line.height, openingRowBgPaint)
+                        val ty = y + 12f
+                        canvas.drawText("-", xLeft + 8f, ty, cellBoldPaint)
+                        canvas.drawText("Awal", xNoEnd + 4f, ty, cellBoldPaint)
+                        canvas.drawText("Saldo Awal (${j.unit})", xDateEnd + 5f, ty, cellBoldPaint)
+                        canvas.drawText("-", xInEnd - 5f, ty, numRightPaint)
+                        canvas.drawText("-", xOutEnd - 5f, ty, numRightPaint)
+                        canvas.drawText("${j.openingStock}", xRight - 5f, ty, numBoldRightPaint)
+                        y += line.height
+                        canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+                    }
+                    is JournalPdfLine.EmptyMutationRow -> {
+                        if (blockStartY == null) blockStartY = y
+                        val ty = y + 12f
+                        canvas.drawText(
+                            "Tidak ada mutasi barang pada periode ${line.periodLabel}",
+                            xDateEnd + 5f,
+                            ty,
+                            cellSubPaint
+                        )
+                        y += line.height
+                        canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+                    }
+                    is JournalPdfLine.MutationRow -> {
+                        if (blockStartY == null) blockStartY = y
+                        val row = line.row
+                        if (rowInBlock % 2 == 1) {
+                            canvas.drawRect(xLeft, y, xRight, y + line.height, zebraBgPaint)
+                        }
+                        val mainY = y + 10f
+                        val subY = y + 17.5f
+
+                        canvas.drawText("${row.index}", xLeft + 5f, mainY, cellPaint)
+                        canvas.drawText(shortDateFmt.format(Date(row.epochMillis)), xNoEnd + 4f, mainY, cellPaint)
+                        canvas.drawText(ellipsize(row.typeLabel, cellSubPaint, 64f), xNoEnd + 4f, subY, cellSubPaint)
+
+                        canvas.drawText(
+                            ellipsize("${row.invoiceNumber} • ${row.contactName}", cellPaint, (xDescEnd - xDateEnd) - 10f),
+                            xDateEnd + 5f,
+                            mainY,
+                            cellPaint
+                        )
+                        canvas.drawText(
+                            ellipsize("Kasir: ${row.operatorName}", cellSubPaint, (xDescEnd - xDateEnd) - 10f),
+                            xDateEnd + 5f,
+                            subY,
+                            cellSubPaint
+                        )
+
+                        val inText = if (row.qtyIn > 0L) "+${row.qtyIn}" else "-"
+                        val outText = if (row.qtyOut > 0L) "-${row.qtyOut}" else "-"
+                        canvas.drawText(inText, xInEnd - 5f, mainY + 2.5f, if (row.qtyIn > 0L) numInRightPaint else numRightPaint)
+                        canvas.drawText(outText, xOutEnd - 5f, mainY + 2.5f, if (row.qtyOut > 0L) numOutRightPaint else numRightPaint)
+                        canvas.drawText("${row.runningStock}", xRight - 5f, mainY + 2.5f, numRightPaint)
+
+                        y += line.height
+                        canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+                        rowInBlock++
+                    }
+                    is JournalPdfLine.ClosingRow -> {
+                        if (blockStartY == null) blockStartY = y
+                        val j = line.journal
+                        canvas.drawRect(xLeft, y, xRight, y + line.height, closingRowBgPaint)
+                        val ty = y + 12.5f
+                        canvas.drawText("-", xLeft + 8f, ty, cellBoldPaint)
+                        canvas.drawText("Akhir", xNoEnd + 4f, ty, cellBoldPaint)
+                        canvas.drawText("Saldo Akhir (${j.unit})", xDateEnd + 5f, ty, cellBoldPaint)
+                        canvas.drawText("+${j.totalIn}", xInEnd - 5f, ty, numInBoldRightPaint)
+                        canvas.drawText("-${j.totalOut}", xOutEnd - 5f, ty, numOutBoldRightPaint)
+                        canvas.drawText("${j.closingStock}", xRight - 5f, ty, numBoldRightPaint)
+                        y += line.height
+                        canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
+                        listOf(xLeft, xNoEnd, xDateEnd, xDescEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
+                            canvas.drawLine(colX, blockStartY!!, colX, y, gridPaint)
+                        }
+                        blockStartY = null
+                    }
                 }
-                val mainY = y + 11.5f
-                val subY = y + 20f
-
-                canvas.drawText("${row.index}", xLeft + 5f, mainY, cellPaint)
-                canvas.drawText(shortDateFmt.format(Date(row.epochMillis)), xNoEnd + 4f, mainY, cellPaint)
-                canvas.drawText(ellipsize(row.typeLabel, cellSubPaint, 62f), xNoEnd + 4f, subY, cellSubPaint)
-
-                canvas.drawText(ellipsize(row.productName, cellPaint, (xProdEnd - xDateEnd) - 10f), xDateEnd + 5f, mainY, cellPaint)
-                canvas.drawText(
-                    ellipsize("${row.invoiceNumber} • ${row.contactName}", cellSubPaint, (xProdEnd - xDateEnd) - 10f),
-                    xDateEnd + 5f,
-                    subY,
-                    cellSubPaint
-                )
-
-                val inText = if (row.qtyIn > 0L) "+${row.qtyIn}" else "-"
-                val outText = if (row.qtyOut > 0L) "-${row.qtyOut}" else "-"
-                canvas.drawText(inText, xInEnd - 5f, mainY + 2.5f, if (row.qtyIn > 0L) numInRightPaint else numRightPaint)
-                canvas.drawText(outText, xOutEnd - 5f, mainY + 2.5f, if (row.qtyOut > 0L) numOutRightPaint else numRightPaint)
-                canvas.drawText("${row.runningStock}", xRight - 5f, mainY + 2.5f, numRightPaint)
-
-                y += rowH
-                canvas.drawLine(xLeft, y, xRight, y, gridPaint)
+            }
+            if (blockStartY != null) {
+                listOf(xLeft, xNoEnd, xDateEnd, xDescEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
+                    canvas.drawLine(colX, blockStartY!!, colX, y, gridPaint)
+                }
             }
         }
 
         if (pageIndex == totalPages - 1) {
-            val totH = 26f
+            y += 4f
+            val totH = 24f
             canvas.drawRect(xLeft, y, xRight, y + totH, totalRowBgPaint)
             canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
-            val tTextY = y + 16.5f
-            canvas.drawText("TOTAL MUTASI & STOK SAAT INI", xDateEnd + 5f, tTextY, cellBoldPaint)
-            canvas.drawText("+${summary.totalIn}", xInEnd - 5f, tTextY, Paint(numInRightPaint).apply {
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            })
-            canvas.drawText("-${summary.totalOut}", xOutEnd - 5f, tTextY, Paint(numOutRightPaint).apply {
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            })
+            val tTextY = y + 15f
+            canvas.drawText("TOTAL KESELURUHAN MUTASI & SALDO AKHIR", xDateEnd + 5f, tTextY, cellBoldPaint)
+            canvas.drawText("+${summary.totalIn}", xInEnd - 5f, tTextY, numInBoldRightPaint)
+            canvas.drawText("-${summary.totalOut}", xOutEnd - 5f, tTextY, numOutBoldRightPaint)
             canvas.drawText("${summary.totalCurrentStock}", xRight - 5f, tTextY, numBoldRightPaint)
-            y += totH
-            canvas.drawLine(xLeft, y, xRight, y, doubleLinePaint)
-            canvas.drawLine(xLeft, y + 2.5f, xRight, y + 2.5f, doubleLinePaint)
-        }
-
-        val tableBottomY = y
-        listOf(xLeft, xNoEnd, xDateEnd, xProdEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
-            canvas.drawLine(colX, tableTopY, colX, tableBottomY, gridPaint)
+            val totBottom = y + totH
+            listOf(xLeft, xDescEnd, xInEnd, xOutEnd, xRight).forEach { colX ->
+                canvas.drawLine(colX, y, colX, totBottom, gridPaint)
+            }
+            canvas.drawLine(xLeft, totBottom, xRight, totBottom, doubleLinePaint)
+            canvas.drawLine(xLeft, totBottom + 2f, xRight, totBottom + 2f, doubleLinePaint)
+            y = totBottom
         }
 
         if (pageIndex == totalPages - 1) {
-            val noteY = (tableBottomY + 20f).coerceAtMost(pageH - 60f)
+            val noteY = (y + 18f).coerceAtMost(pageH - 42f)
             val netPrefix = if (summary.netChange >= 0L) "+${summary.netChange}" else "${summary.netChange}"
             canvas.drawText(
-                "Selisih Bersih (Masuk - Keluar): $netPrefix unit • Total Entri: ${summary.rows.size} baris • Varian Aktif: ${summary.productSummaries.size}",
+                "Selisih Bersih: $netPrefix unit • Total Mutasi: ${summary.rows.size} baris • Barang: ${summary.productJournals.size}",
                 xLeft,
                 noteY,
                 metaPaint
@@ -760,7 +1032,7 @@ object StockMutationPdfHelper {
 
         val footerY = pageH - 22f
         canvas.drawLine(xLeft, footerY - 12f, xRight, footerY - 12f, gridPaint)
-        canvas.drawText("KasirKu • Laporan Mutasi Stok", xLeft, footerY, metaPaint)
+        canvas.drawText("KasirKu • Jurnal Mutasi Stok Per Barang", xLeft, footerY, metaPaint)
         canvas.drawText("Halaman ${pageIndex + 1} dari $totalPages", xRight, footerY, metaRightPaint)
     }
 

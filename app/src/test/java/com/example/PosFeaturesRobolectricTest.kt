@@ -890,4 +890,158 @@ class PosFeaturesRobolectricTest {
         val multiBitmaps = StockMutationPdfHelper.renderStockMutationA4PreviewBitmaps(multiSummary, store, scale = 1.0f)
         assertEquals(2, multiBitmaps.size)
     }
+
+    @Test
+    fun `cash flow historical day month year selection rolls back subsequent balances accurately`() {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(2025, java.util.Calendar.MAY, 10, 10, 0, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val may10 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.MAY, 20, 14, 0, 0)
+        val may20 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.JUNE, 5, 9, 0, 0)
+        val june05 = cal.timeInMillis
+
+        cal.set(2026, java.util.Calendar.JANUARY, 15, 11, 0, 0)
+        val jan2026 = cal.timeInMillis
+
+        // Live balance = 1_500_000 (after all flows: +300k May10, -100k May20, +200k Jun5, +400k Jan2026)
+        val box = Cashbox(id = "kas1", name = "Kas Utama", balance = 1_500_000.0)
+        val flows = listOf(
+            CashFlow(id = "f1", cashboxId = "kas1", cashboxName = "Kas Utama", flowType = "IN", amount = 300_000.0, epochMillis = may10),
+            CashFlow(id = "f2", cashboxId = "kas1", cashboxName = "Kas Utama", flowType = "OUT", amount = 100_000.0, epochMillis = may20),
+            CashFlow(id = "f3", cashboxId = "kas1", cashboxName = "Kas Utama", flowType = "IN", amount = 200_000.0, epochMillis = june05),
+            CashFlow(id = "f4", cashboxId = "kas1", cashboxName = "Kas Utama", flowType = "IN", amount = 400_000.0, epochMillis = jan2026)
+        )
+
+        // Pick May 10, 2025 (HARIAN): net after = -100k + 200k + 400k = +500k => closing = 1_000_000, opening = 700_000
+        val daySum = CashFlowPdfHelper.summarizeCashFlow(flows, listOf(box), "HARIAN", "kas1", nowMillis = may10, generatedAtMillis = jan2026)
+        assertEquals(1, daySum.rows.size)
+        assertEquals(1_000_000.0, daySum.closingBalance, 0.01)
+        assertEquals(700_000.0, daySum.openingBalance, 0.01)
+        assertEquals(1_000_000.0, daySum.rows.first().runningBalance, 0.01)
+        assertTrue(daySum.periodLabel.contains("2025"))
+
+        // Pick May 2025 (BULANAN): net after = +200k + 400k = +600k => closing = 900_000, net in May = +200k => opening = 700_000
+        val monthSum = CashFlowPdfHelper.summarizeCashFlow(flows, listOf(box), "BULANAN", "kas1", nowMillis = may20, generatedAtMillis = jan2026)
+        assertEquals(2, monthSum.rows.size)
+        assertEquals(900_000.0, monthSum.closingBalance, 0.01)
+        assertEquals(700_000.0, monthSum.openingBalance, 0.01)
+        assertTrue(monthSum.periodLabel.contains("2025"))
+
+        // Pick 2025 (TAHUNAN): net after = +400k => closing = 1_100_000, net in 2025 = +400k => opening = 700_000
+        val yearSum = CashFlowPdfHelper.summarizeCashFlow(flows, listOf(box), "TAHUNAN", "kas1", nowMillis = june05, generatedAtMillis = jan2026)
+        assertEquals(3, yearSum.rows.size)
+        assertEquals(1_100_000.0, yearSum.closingBalance, 0.01)
+        assertEquals(700_000.0, yearSum.openingBalance, 0.01)
+        assertEquals("Tahunan (2025)", yearSum.periodLabel)
+    }
+
+    @Test
+    fun `stock mutation journal builds per-product Saldo Awal and Saldo Akhir with historical rollback`() {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(2025, java.util.Calendar.MARCH, 5, 9, 0, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val mar05 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.MARCH, 18, 15, 0, 0)
+        val mar18 = cal.timeInMillis
+
+        cal.set(2025, java.util.Calendar.APRIL, 2, 10, 0, 0)
+        val apr02 = cal.timeInMillis
+
+        cal.set(2026, java.util.Calendar.FEBRUARY, 1, 10, 0, 0)
+        val feb2026 = cal.timeInMillis
+
+        val products = listOf(
+            Product(id = "p_kopi", name = "Kopi Susu", unit = "Cup", stock = 30L),
+            Product(id = "p_teh", name = "Teh Lemon", unit = "Cup", stock = 12L)
+        )
+        val txs = listOf(
+            ProductTransaction(
+                id = "tx1",
+                invoiceNumber = "PO-MAR-01",
+                txType = "PEMBELIAN",
+                epochMillis = mar05,
+                items = listOf(TransactionLineItem(productId = "p_kopi", productName = "Kopi Susu", quantity = 15L))
+            ),
+            ProductTransaction(
+                id = "tx2",
+                invoiceNumber = "INV-MAR-02",
+                txType = "PENJUALAN",
+                epochMillis = mar18,
+                items = listOf(
+                    TransactionLineItem(productId = "p_kopi", productName = "Kopi Susu", quantity = 5L),
+                    TransactionLineItem(productId = "p_teh", productName = "Teh Lemon", quantity = 3L)
+                )
+            ),
+            ProductTransaction(
+                id = "tx3",
+                invoiceNumber = "PO-APR-01",
+                txType = "PEMBELIAN",
+                epochMillis = apr02,
+                items = listOf(TransactionLineItem(productId = "p_kopi", productName = "Kopi Susu", quantity = 10L))
+            ),
+            ProductTransaction(
+                id = "tx4",
+                invoiceNumber = "INV-2026-01",
+                txType = "PENJUALAN",
+                epochMillis = feb2026,
+                items = listOf(TransactionLineItem(productId = "p_teh", productName = "Teh Lemon", quantity = 4L))
+            )
+        )
+
+        // Pick March 2025 (BULANAN):
+        // Kopi live=30, after Mar=+10 => closing=20, net Mar=+15-5=+10 => opening=10
+        // Teh live=12, after Mar=-4 => closing=16, net Mar=-3 => opening=19
+        val marSummary = StockMutationPdfHelper.summarizeStockMutations(
+            transactions = txs,
+            products = products,
+            period = "BULANAN",
+            productId = "ALL",
+            nowMillis = mar18,
+            generatedAtMillis = feb2026
+        )
+        assertEquals(2, marSummary.productJournals.size)
+        val kopiJournal = marSummary.productJournals.first { it.productId == "p_kopi" }
+        assertEquals(10L, kopiJournal.openingStock)
+        assertEquals(15L, kopiJournal.totalIn)
+        assertEquals(5L, kopiJournal.totalOut)
+        assertEquals(20L, kopiJournal.closingStock)
+        assertEquals(2, kopiJournal.rows.size)
+        assertEquals(25L, kopiJournal.rows[0].runningStock)
+        assertEquals(20L, kopiJournal.rows[1].runningStock)
+
+        val tehJournal = marSummary.productJournals.first { it.productId == "p_teh" }
+        assertEquals(19L, tehJournal.openingStock)
+        assertEquals(0L, tehJournal.totalIn)
+        assertEquals(3L, tehJournal.totalOut)
+        assertEquals(16L, tehJournal.closingStock)
+        assertEquals(1, tehJournal.rows.size)
+        assertEquals(16L, tehJournal.rows[0].runningStock)
+
+        val csv = StockMutationPdfHelper.buildStockMutationCsv(marSummary, StoreProfile(storeName = "Toko Uji"))
+        assertTrue(csv.contains("JURNAL MUTASI STOK PER BARANG"))
+        assertTrue(csv.contains("\"Saldo Awal\""))
+        assertTrue(csv.contains("\"Saldo Akhir\""))
+        assertTrue(csv.contains("Kopi Susu"))
+        assertTrue(csv.contains("Teh Lemon"))
+
+        val yearSummary = StockMutationPdfHelper.summarizeStockMutations(
+            transactions = txs,
+            products = products,
+            period = "TAHUNAN",
+            productId = "p_kopi",
+            nowMillis = mar05,
+            generatedAtMillis = feb2026
+        )
+        // Kopi 2025: no tx after 2025 => closing=30, net=+15-5+10=+20 => opening=10
+        assertEquals(1, yearSummary.productJournals.size)
+        assertEquals(10L, yearSummary.productJournals.first().openingStock)
+        assertEquals(30L, yearSummary.productJournals.first().closingStock)
+        assertEquals("Tahunan (2025)", yearSummary.periodLabel)
+    }
 }
+

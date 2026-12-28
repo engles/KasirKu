@@ -55,7 +55,8 @@ data class CashFlowReportSummary(
     val totalCredit: Double,
     val netChange: Double,
     val closingBalance: Double,
-    val rows: List<CashFlowLedgerRow>
+    val rows: List<CashFlowLedgerRow>,
+    val selectedMillis: Long = generatedAtMillis
 )
 
 object CashFlowPdfHelper {
@@ -74,19 +75,21 @@ object CashFlowPdfHelper {
         cashboxes: List<Cashbox>,
         period: String = "BULANAN",
         cashboxId: String = "ALL",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        generatedAtMillis: Long = nowMillis
     ): CashFlowReportSummary {
-        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val curYear = nowCal.get(Calendar.YEAR)
-        val curMonth = nowCal.get(Calendar.MONTH)
+        val targetCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val targetYear = targetCal.get(Calendar.YEAR)
+        val targetMonth = targetCal.get(Calendar.MONTH)
+        val periodEnd = endOfPeriodMillis(period, nowMillis)
 
         val selectedBox = if (cashboxId == "ALL") null else cashboxes.firstOrNull { it.id == cashboxId }
         val filterName = selectedBox?.name ?: "Semua Cashbox"
 
         val periodLabel = when (period) {
             "HARIAN" -> "Harian (${formatDateOnly(nowMillis)})"
-            "BULANAN" -> "Bulanan (${SimpleDateFormat("MMMM yyyy", Locale.forLanguageTag("id-ID")).format(Date(nowMillis))})"
-            "TAHUNAN" -> "Tahunan ($curYear)"
+            "BULANAN" -> "Bulanan (${formatMonthYear(nowMillis)})"
+            "TAHUNAN" -> "Tahunan ($targetYear)"
             else -> "Semua Periode"
         }
 
@@ -94,14 +97,27 @@ object CashFlowPdfHelper {
             .filter { flow ->
                 val matchesBox = cashboxId == "ALL" || flow.cashboxId == cashboxId
                 val matchesPeriod = when (period) {
-                    "HARIAN" -> isSameDay(flow.epochMillis, nowCal)
-                    "BULANAN" -> isSameMonth(flow.epochMillis, curYear, curMonth)
-                    "TAHUNAN" -> isSameYear(flow.epochMillis, curYear)
+                    "HARIAN" -> isSameDay(flow.epochMillis, targetCal)
+                    "BULANAN" -> isSameMonth(flow.epochMillis, targetYear, targetMonth)
+                    "TAHUNAN" -> isSameYear(flow.epochMillis, targetYear)
                     else -> true
                 }
                 matchesBox && matchesPeriod
             }
             .sortedBy { it.epochMillis }
+
+        val netAfterPeriod = if (periodEnd == null) {
+            0.0
+        } else {
+            flows
+                .filter { flow ->
+                    val matchesBox = cashboxId == "ALL" || flow.cashboxId == cashboxId
+                    matchesBox && flow.epochMillis > periodEnd
+                }
+                .sumOf { flow ->
+                    if (isDebitFlow(flow.flowType)) flow.amount else -flow.amount
+                }
+        }
 
         val totalDebit = matchingFlows
             .filter { isDebitFlow(it.flowType) }
@@ -111,11 +127,12 @@ object CashFlowPdfHelper {
             .sumOf { it.amount }
         val netChange = totalDebit - totalCredit
 
-        val closingBalance = if (cashboxId == "ALL") {
+        val liveBalance = if (cashboxId == "ALL") {
             cashboxes.sumOf { it.balance }
         } else {
-            selectedBox?.balance ?: netChange
+            selectedBox?.balance ?: (netChange + netAfterPeriod)
         }
+        val closingBalance = liveBalance - netAfterPeriod
         val openingBalance = closingBalance - netChange
 
         var running = openingBalance
@@ -155,13 +172,14 @@ object CashFlowPdfHelper {
             periodLabel = periodLabel,
             cashboxFilterId = cashboxId,
             cashboxFilterName = filterName,
-            generatedAtMillis = nowMillis,
+            generatedAtMillis = generatedAtMillis,
             openingBalance = openingBalance,
             totalDebit = totalDebit,
             totalCredit = totalCredit,
             netChange = netChange,
             closingBalance = closingBalance,
-            rows = ledgerRows
+            rows = ledgerRows,
+            selectedMillis = nowMillis
         )
     }
 
@@ -210,7 +228,7 @@ object CashFlowPdfHelper {
         store: StoreProfile
     ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.generatedAtMillis))
+        val dateSlug = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
         val outFile = File(dir, "laporan_arus_kas_${summary.period.lowercase()}_${dateSlug}_${System.currentTimeMillis()}.pdf")
 
         val pdfDocument = PdfDocument()
@@ -288,7 +306,7 @@ object CashFlowPdfHelper {
             val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                 ?: return Result.failure(IllegalStateException("Layanan Print Android tidak tersedia."))
 
-            val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.generatedAtMillis))
+            val dateLabel = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(summary.selectedMillis))
             val jobName = "KasirKu_Arus_Kas_${summary.period}_$dateLabel"
 
             val adapter = object : PrintDocumentAdapter() {
